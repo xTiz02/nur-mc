@@ -5,6 +5,7 @@ import ActionExecutor from './src/action/executor.js';
 import SocketIOClient from './socket-client.js';
 import AgentManager from "./src/manager/agent.js";
 import AttackManager from "./src/manager/attacked.js";
+import ContextManger from "./src/manager/context.js";
 
 async function main() {
   console.log('MINECRAFT BOT');
@@ -20,16 +21,19 @@ async function main() {
     const llmClient = new LLMClient();
 
     // 3. Inicializar Action Executor
-    console.log('️ Inicializando ejecutor de acciones...');
-    const executor = new ActionExecutor(bot);
+    // console.log('️ Inicializando ejecutor de acciones...');
 
     // 4. Iniciar servidor WebSocket
     console.log(' Iniciando servidor WebSocket...');
-    const agent = new AgentManager(bot, llmClient);
+    const context = new ContextManger()
+    const executor = new ActionExecutor(bot,context);
+    minecraftBot.setExecutor(executor);
+    const agent = new AgentManager(bot, llmClient,context,executor);
     const socketClient = new SocketIOClient(bot, agent);
     socketClient.connect();
     // await new Promise(resolve => setTimeout(resolve, 2000));
-    const attack = new AttackManager(socketClient)
+    const attack = new AttackManager(socketClient,context,bot)
+    context.setSio(socketClient)
     agent.setAttackManager(attack);
     minecraftBot.setAgent(agent);
     console.log('\n Sistema completamente inicializado');

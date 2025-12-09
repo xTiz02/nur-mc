@@ -1,4 +1,3 @@
-import {Movements} from 'mineflayer-pathfinder';
 import config from './util/constants.js';
 import {inject as injectObservations} from './src/mc/observation/inject.js';
 import {inject as injectPatches} from './util/bot-patches.js';
@@ -10,15 +9,19 @@ import onError from './src/mc/observation/onError.js';
 import onSave from './src/mc/observation/onSave.js';
 import {Vec3} from 'vec3';
 //TEST
-import primitiveActions from "./src/action/primitives.js";
 import {initBot} from "./util/mcData.js";
-import bloodhound from "./src/mc/plugin/bloodhound.js"
 
 class MinecraftBot {
-  constructor() {
+  constructor(context) {
     this.bot = null;
     this.isReady = false;
     this.agent = null;
+    this.context = context;
+    this.executor = null;
+  }
+
+  setExecutor(executor) {
+    this.executor = executor;
   }
 
   setAgent(agent) {
@@ -78,8 +81,8 @@ class MinecraftBot {
 
         resolve(this.bot);
 
-        const movements = new Movements(this.bot);
-        this.bot.pathfinder.setMovements(movements);
+        // const movements = new Movements(this.bot);
+        // this.bot.pathfinder.setMovements(movements);
         //TEST ACTIONS
         setTimeout(async () => {
           // const randomActiond = primitiveActions.hitPlayerWhitBowForLoop;
@@ -105,28 +108,28 @@ class MinecraftBot {
           // }
           //
           //
-          const randomAction0 = primitiveActions.hitOnceWithBow
-          try {
-            console.log('Iniciando randomAction de atacar con arco...');
-            const result = await randomAction0.execute(this.bot, {
-              mobNameOrPlayerName: 'Piero',
-            });
-            console.log('Resultado de randomAction:', result);
-          } catch (error) {
-            console.error('Error en randomAction:', error);
-          }
-
-          const randomAction8 = primitiveActions.throwSnowballs
-          try {
-            console.log('Iniciando randomAction de lanzar bolas de nieve...');
-            const result = await randomAction8.execute(this.bot, {
-              mobNameOrPlayerName: 'Piero',
-              count: 5,
-            });
-            console.log('Resultado de randomAction:', result);
-          } catch (error) {
-            console.error('Error en randomAction:', error);
-          }
+          // const randomAction0 = primitiveActions.hitOnceWithBow
+          // try {
+          //   console.log('Iniciando randomAction de atacar con arco...');
+          //   const result = await randomAction0.execute(this.bot, {
+          //     mobNameOrPlayerName: 'Piero',
+          //   });
+          //   console.log('Resultado de randomAction:', result);
+          // } catch (error) {
+          //   console.error('Error en randomAction:', error);
+          // }
+          //
+          // const randomAction8 = primitiveActions.throwSnowballs
+          // try {
+          //   console.log('Iniciando randomAction de lanzar bolas de nieve...');
+          //   const result = await randomAction8.execute(this.bot, {
+          //     mobNameOrPlayerName: 'Piero',
+          //     count: 5,
+          //   });
+          //   console.log('Resultado de randomAction:', result);
+          // } catch (error) {
+          //   console.error('Error en randomAction:', error);
+          // }
           //
           //
           // const randomAction = primitiveActions.mineBlock
@@ -141,17 +144,17 @@ class MinecraftBot {
           //   console.error('Error en randomAction:', error);
           // }
           //
-          const randomAction = primitiveActions.mineBlock;
-          try {
-            console.log('Iniciando randomAction de minar bloques...');
-            const result = await randomAction.execute(this.bot, {
-              blockType: 'cobblestone',
-              count: 2,
-            });
-            console.log('Resultado de randomAction:', result);
-          } catch (error) {
-            console.error('Error en randomAction:', error);
-          }
+          // const randomAction = primitiveActions.mineBlock;
+          // try {
+          //   console.log('Iniciando randomAction de minar bloques...');
+          //   const result = await randomAction.execute(this.bot, {
+          //     blockType: 'cobblestone',
+          //     count: 2,
+          //   });
+          //   console.log('Resultado de randomAction:', result);
+          // } catch (error) {
+          //   console.error('Error en randomAction:', error);
+          // }
 
           // const attack = primitiveActions.killMob;
           // try {
@@ -197,19 +200,53 @@ class MinecraftBot {
         }, 3000);
 
       });
-      this.bot.on('onCorrelateAttack', function (attacker, victim, weapon) {
-        if (weapon) {
-          console.log("Entity: " + (victim.displayName || victim.username) + " attacked by: " + (attacker.displayName || attacker.username) + " with: " + weapon.displayName);
-        } else {
-          console.log("Entity: " + (victim.displayName || victim.username) + " attacked by: " + (attacker.displayName || attacker.username));
+      this.bot.on("physicsTick", () => {
+        if (this.agent.isExecuting() || this.agent.botIsMoving()) {
+          return;
         }
+        const target = this.bot.nearestEntity(entity =>
+          entity.type === "player" &&
+          entity.username !== this.bot.username &&
+          this.bot.entity.position.distanceTo(entity.position) <= config.OBSERVATION_DISTANCE / 2
+        );
 
-        // Solo Registrar ataque hacia el bot
-        if(victim.displayName === config.BOT_USERNAME) {
-          this.agent.executeRegisteredAttack(attacker.username, victim.username, weapon.displayName);
-        }
+        if (!target) return;
 
+        // Validar entidad cargada
+        if (!target.position || !isFinite(target.position.x)) return;
+
+        // Mirar la cara del jugador
+        const lookPos = target.position.offset(0, 1.6, 0);
+
+        this.bot.lookAt(lookPos, true);
       });
+
+      this.bot.on('path_update', (results) => {
+        // console.log(` Path update: ${results.status}`); // outputs 'noPath', 'success', 'partial'
+        this.agent.setIsMoving(true)
+      });
+
+      this.bot.on('path_stop', () => {
+        this.agent.setIsMoving(false)
+      });
+
+      this.bot.on('onCorrelateAttack', (attacker, victim, weapon) => {
+        if (this.agent && victim.displayName === config.BOT_USERNAME) {
+          this.agent.executeRegisteredAttack(attacker.username, victim.username, weapon?.displayName, true);
+        } else {
+          this.agent.executeRegisteredAttack(attacker.username, victim.username, weapon?.displayName, false);
+        }
+
+        if (weapon) {
+          console.log("Entity: " + (victim.displayName || victim.username) +
+            " attacked by: " + (attacker.displayName || attacker.username) +
+            " with: " + weapon.displayName);
+        } else {
+          console.log("Entity: " + (victim.displayName || victim.username) +
+            " attacked by: " + (attacker.displayName || attacker.username));
+        }
+      });
+
 
       this.bot.on('stoppedAttacking', () => {
         console.log(' El bot ha dejado de atacar');

@@ -20,9 +20,9 @@ class LLMClient {
     this.conversationHistory = [];
   }
 
-  async decideActions(prompt, environment) {
+  async decideActions(prompt, environment,context) {
     try {
-     const userPrompt = createUserPrompt(prompt,environment);
+     const userPrompt = createUserPrompt(prompt,environment,context);
 
       const result = await this.chat.sendMessage({
         message: userPrompt
@@ -59,9 +59,6 @@ class LLMClient {
     }
   }
 
-  clearHistory() {
-    this.conversationHistory = [];
-  }
 }
 
 export default LLMClient;

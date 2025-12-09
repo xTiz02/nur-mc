@@ -2,10 +2,11 @@ import actionRegistry from '../action/index.js';
 import config from '../../util/constants.js';
 
 class ActionExecutor {
-  constructor(bot) {
+  constructor(bot,cm) {
     this.bot = bot;
     this.isExecuting = false;
     this.currentRequestId = null;
+    this.cm = cm;
   }
 
   async executeActions(actions, requestId) {
@@ -35,7 +36,7 @@ class ActionExecutor {
 
           // Timeout para cada acción
           const result = await Promise.race([
-            actionDef.execute(this.bot, action.params || {}),
+            actionDef.execute(this.bot, action.params || {},this.cm),
             new Promise((_, reject) =>
                 setTimeout(() => reject(new Error('Timeout')),
                     config.ACTION_TIMEOUT)
@@ -64,11 +65,11 @@ class ActionExecutor {
           console.error(`[${requestId}] ✗ ${action.name}: ${error.message}`);
 
           // Decidir si continuar o detener
-          if (this.shouldStopOnError(action.name, error)) {
-            console.log(
-                `[${requestId}] Deteniendo ejecución por error crítico`);
-            break;
-          }
+          // if (this.shouldStopOnError(action.name, error)) {
+          //   console.log(
+          //       `[${requestId}] Deteniendo ejecución por error crítico`);
+          //   break;
+          // }
         }
       }
 
@@ -102,6 +103,10 @@ class ActionExecutor {
       this.isExecuting = false;
       console.log(`[${this.currentRequestId}] Ejecución detenida manualmente`);
     }
+  }
+
+  areExecuting() {
+    return this.isExecuting;
   }
 }
 

@@ -18,6 +18,7 @@ export default {
   },
   NEARBY_BLOCKS_RADIUS: 16,
   MAX_RETRIES: 3,
-  ACTION_TIMEOUT: 30000, // 30 segundos
-  ATTACKED_INTERVAL: 4000 // 4 segundos
+  ACTION_TIMEOUT: 60000, // 30 segundos
+  ATTACKED_INTERVAL: 3000, // 4 segundos
+  CLEAR_CONTEXT_N: 10, // Mantener últimos N eventos en el contexto
 };

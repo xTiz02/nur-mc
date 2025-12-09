@@ -3,7 +3,7 @@ import {utilActions as uc} from "./util_action.js";
 
 const interactiveActions = {
   lookAtNearbyPlayer: {
-    execute: async (bot, playerName) => {
+    execute: async (bot, playerName,cm) => {
       const player = bot.players[playerName];
       if (!player || !player.entity) {
         throw new Error(`Jugador ${playerName} no encontrado`);
@@ -15,8 +15,11 @@ const interactiveActions = {
       }
 
       const position = player.entity.position;
-      await bot.lookAt(new bot.Vec3(position.x, position.y + 1.6, position.z));
-      return `Mirando hacia el jugador ${playerName}`;
+      await bot.lookAt(new bot.Vec3(position.x, position.y + 1.6, position.z),true);
+      // cm.set({
+      //   state: `Mirando hacia el jugador ${playerName}`,
+      //   time: new Date()
+      // });
     }
   }
 }

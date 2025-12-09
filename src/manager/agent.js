@@ -4,11 +4,29 @@ import {interactiveActions} from "../action/interaction_action.js";
 import AttackManager from "./attacked.js";
 
 class AgentManager {
-  constructor(bot, llmClient) {
+  constructor(bot, llmClient, context, executor) {
     this.bot = bot;
     this.llmClient = llmClient;
     this.attacktManager = null;
-    this.executor = new ActionExecutor(bot);
+    this.executor = executor
+    this.cm = context;
+    this.isMoving = false;
+    this.isDefendingOfMobs = false;
+  }
+  setIsMoving(value) {
+    this.isMoving = value;
+  }
+
+  botIsDefendingOfMobs() {
+    return this.isDefendingOfMobs;
+  }
+
+  setIsDefendingOfMobs(value) {
+    this.isDefendingOfMobs = value;
+  }
+
+  botIsMoving() {
+    return this.isMoving;
   }
 
   setAttackManager(value) {
@@ -18,11 +36,11 @@ class AgentManager {
   async executeActionPrompt(prompt, requestId) {
     // 1. Obtener estado del entorno
     const environmentData = getEnvironmentData(this.bot);
-    console.log("Datos del Mundo: ", environmentData)
+    // console.log("Datos del Mundo: ", environmentData)
     // 2. Consultar a Gemini
     console.log(' Consultando a Gemini...');
     const llmResponse = await this.llmClient.decideActions(prompt,
-        environmentData);
+        environmentData,this.cm.getContextSummary());
 
     console.log(` Gemini decidió: ${llmResponse.reasoning}`);
 
@@ -66,14 +84,19 @@ class AgentManager {
   }
 
   async executeViewPlayerFace(playerName, requestId) {
-    await interactiveActions.lookAtNearbyPlayer.execute(this.bot,playerName)
+    await interactiveActions.lookAtNearbyPlayer.execute(this.bot,playerName,this.cm)
   }
 
-  executeRegisteredAttack(attackerName,victimName,weaponName) {
+  async executeRegisteredAttack(attackerName, victimName, weaponName, isPlayer) {
     if (!this.attacktManager) {
       throw new Error("AttackManager no está configurado");
     }
-    this.attacktManager.registerAttack(attackerName,victimName,weaponName);
+    console.log(`Ejecutando ataque registrado: ${attackerName} ataca a ${victimName} con ${weaponName}`);
+    if (isPlayer) {
+      this.attacktManager.registerAttack(attackerName, victimName, weaponName);
+    } else {
+      await this.attacktManager.registerMobAttack(attackerName, victimName, weaponName);
+    }
   }
 
   async stopExecution() {

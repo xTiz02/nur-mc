@@ -10,10 +10,10 @@ const max_events_size_cleanup = 10;
 export default function init(mineflayer) {
   function inject(bot) {
 
-    // 🔥 Asegurar que bot.bloodhound siempre exista
+    // Asegurar que bot.bloodhound siempre exista
     if (!bot.bloodhound) bot.bloodhound = {};
 
-    // 🔥 Evitar undefined en configuraciones
+    // Evitar undefined en configuraciones
     if (bot.bloodhound.yaw_correlation_enabled === undefined)
       bot.bloodhound.yaw_correlation_enabled = false;
 

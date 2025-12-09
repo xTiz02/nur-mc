@@ -1,6 +1,8 @@
 import {io} from 'socket.io-client';
 import config from './util/constants.js';
 import {getEnvironmentData} from "./src/action/parse_observation.js";
+import * as util from "node:util";
+import {utilActions} from "./src/action/util_action.js";
 
 class SocketIOClient {
   constructor(bot, agent) {
@@ -9,6 +11,13 @@ class SocketIOClient {
     this.socket = null;
     this.isConnected = false;
     this.environmentUpdateInterval = null;
+  }
+
+  custom_emit(point, data) {
+    if (this.isConnected) {
+      console.log(` Emitting custom event: ${point} with data: ${util.inspect(data, {depth: null})}`);
+      this.socket.emit(point, data);
+    }
   }
 
   connect() {
@@ -200,6 +209,7 @@ class SocketIOClient {
     this.environmentUpdateInterval = setInterval(() => {
       if (this.isConnected && !this.agent.isExecuting) {
         const environmentData = getEnvironmentData(this.bot);
+        environmentData.yourCurrentPosition = utilActions.getCoordinates.execute(this.bot);
         this.emitEnvironmentUpdate(environmentData);
       }
     }, config.ENVIRONMENT_UPDATE_INTERVAL);
