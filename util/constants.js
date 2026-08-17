@@ -1,24 +1,215 @@
+import 'dotenv/config';
+
+/**
+ * Configuración del agente de Minecraft.
+ *
+ * Todo lo que sea un número que valga la pena tocar sin leer código vive
+ * acá. Las credenciales salen del .env de la raíz; nunca van en este archivo.
+ *
+ * Lo que NO está acá a propósito: los `timeoutMs` y los `domain` de cada
+ * acción. Esos son parte del contrato de la acción (lo que el LLM ve y lo
+ * que se valida), así que viven junto a su declaración en
+ * `src/action/catalog/`.
+ */
 export default {
-  // Minecraft
+  // ── Minecraft ──────────────────────────────────────────────────────────
   MINECRAFT_HOST: 'localhost',
-  MINECRAFT_PORT: 5050,
+  MINECRAFT_PORT: 54203,
   BOT_USERNAME: 'Nila',
   OBSERVATION_DISTANCE: 32, // Debe ser múltiplo de 16
-  // WebSocket
-  PYTHON_AGENT_PORT: 8081,
-  PYTHON_AGENT_HOST: 'localhost',
 
-  // Configuraciones
-  ENVIRONMENT_UPDATE_INTERVAL: 10000, // 10 segundos
-  MAX_ACTIONS_PER_REQUEST: 10,
-  OBSERVATION_RADIUS: {
-    x: 8,
-    y: 2,
-    z: 8
+  // ── Quién es quién ─────────────────────────────────────────────────────
+  // La misma persona tiene un nombre en Discord y otro en Minecraft. Nila
+  // conoce a la gente por el de Discord (es el que escucha y el que está en
+  // sus recuerdos); acá se traduce al del servidor.
+  //
+  // Sólo hacen falta los casos que el emparejado automático NO resuelve. El
+  // resolvedor ya prueba coincidencia exacta, sin mayúsculas y por prefijo,
+  // así que `Piero02` → `Piero` saldría igual sin esta entrada — está para
+  // dejarlo explícito y como ejemplo de dónde agregar los demás.
+  //
+  //    'nombreEnDiscord': 'nombreEnMinecraft'
+  PLAYER_ALIASES: {
+    Piero02: 'Piero',
+    Piero: 'Piero',
   },
+
+  // ── Puente con el agente Python ────────────────────────────────────────
+  // Tiene que coincidir con `minecraft.port` en src/config.py del proyecto
+  // de Nila. No usar 8081: ahí escucha el servidor de Minecraft (java), y
+  // el choque impedía que el puente levantara.
+  PYTHON_AGENT_PORT: 8765,
+  PYTHON_AGENT_HOST: 'localhost',
+  ENVIRONMENT_UPDATE_INTERVAL: 10000,
+
+  // ── Observación ────────────────────────────────────────────────────────
+  OBSERVATION_RADIUS: {x: 8, y: 2, z: 8},
   NEARBY_BLOCKS_RADIUS: 16,
+
+  // ── Ejecución ──────────────────────────────────────────────────────────
+  MAX_ACTIONS_PER_REQUEST: 10,
   MAX_RETRIES: 3,
-  ACTION_TIMEOUT: 60000, // 30 segundos
-  ATTACKED_INTERVAL: 3000, // 4 segundos
-  CLEAR_CONTEXT_N: 10, // Mantener últimos N eventos en el contexto
+  ACTION_TIMEOUT: 60000,      // tope por defecto si la acción no declara el suyo
+  ATTACKED_INTERVAL: 3000,    // ventana para agrupar golpes seguidos
+
+  /**
+   * Qué golpes ameritan interrumpir a Nila.
+   *
+   * Un golpe suelto a mano limpia es jugueteo entre amigos: si cada uno
+   * generara un turno, Nila se pasaría el stream reaccionando a nada.
+   *
+   *   - Con arma → hostil, sube al primer golpe.
+   *   - A mano   → recién sube si insisten (`MIN_GOLPES_MANO` en la ventana).
+   */
+  ATTACK: {
+    ARMAS_HOSTILES: [
+      '_sword', '_axe', 'trident', 'bow', 'crossbow', 'arrow', 'mace',
+    ],
+    MIN_GOLPES_MANO: 3,
+
+    /**
+     * Los tres modos con que Nila puede pegarle a alguien.
+     *
+     * `joke` cuenta GOLPES y los demás cuentan TIEMPO, y no es un descuido:
+     * un cachetazo de broma tiene que ser exactamente un cachetazo, mientras
+     * que "pegarle un rato" o "matarlo" no tienen un número de golpes fijo —
+     * dependen de la armadura, del arma y de si el otro se defiende. Contar
+     * lo que en cada caso define el gesto es más fiel que forzar una unidad.
+     *
+     * `joke` además NO persigue: si el otro se aleja, el chiste terminó.
+     */
+    MODOS: {
+      joke:   {golpes: 1,  perseguir: false},
+      serius: {ms: 8000,   perseguir: true},
+      kill:   {ms: 60000,  perseguir: true},   // tope duro por si no muere
+    },
+  },
+  /**
+   * Gestos: cosas que Nila hace con el cuerpo y no sirven para nada.
+   *
+   * Existen porque el juego es lo secundario. Nila se pasa ratos largos
+   * charlando y quieta, y un muñeco inmóvil mientras habla se ve muerto.
+   * Estos gestos no cambian el mundo — cambian cómo se la ve.
+   *
+   * `AGACHARSE` alterna agachada/parada con tramos de duración al azar. El
+   * azar es el punto: con tramos fijos parece un metrónomo, que es peor que
+   * no moverse.
+   */
+  GESTOS: {
+    AGACHARSE: {
+      SEGUNDOS: 10,        // cuánto dura el gesto entero
+      TRAMO_MIN_MS: 200,   // lo más corto que puede durar una postura
+      TRAMO_MAX_MS: 1600,  // lo más largo
+    },
+  },
+
+  CLEAR_CONTEXT_N: 10,        // eventos que se conservan al limpiar el contexto
+
+  /**
+   * Core: slot único, interrupción y narración.
+   */
+  CORE: {
+    // Cuánto se espera a que una acción suelte el slot antes de forzar.
+    GRACE_MS: 10000,
+    // Los plugins terminan de desarmarse un instante después de que la
+    // acción devolvió. Sin esto, la acción nueva arranca y le pisan el
+    // pathfinder. Medido contra servidor real.
+    SETTLE_MS: 250,
+    // Granularidad de `safeWait`: cada cuánto se chequea la interrupción.
+    WAIT_CHUNK_MS: 200,
+    // La narración se recorta a esto conservando principio y final.
+    MAX_NARRATION_CHARS: 500,
+    // Detección de bucle: N acciones separadas por menos de esto = algo se
+    // está retroalimentando.
+    LOOP_WINDOW_MS: 20,
+    LOOP_THRESHOLD: 5,
+  },
+
+  /**
+   * Capas por debajo del LLM.
+   */
+  LAYERS: {
+    TICK_MS: 300,
+
+    // L0 — reflejos vitales.
+    REFLEX: {
+      HOSTILE_RANGE: 8,       // a partir de acá se defiende
+      CREEPER_RANGE: 6,       // a partir de acá se aleja del creeper
+      FLEE_RANGE: 12,         // radio en que un hostil la hace huir si está débil
+      LOW_HEALTH: 6,          // por debajo huye en vez de pelear
+      DROWNING_OXYGEN: 18,    // oxígeno por debajo del cual sale a respirar
+      STUCK_MS: 20000,        // sin avanzar "moviéndose" = trabada
+      STUCK_MIN_MOVE: 1.5,    // bloques que cuentan como haberse movido
+      WATER_SEARCH: 24,       // radio para buscar agua si se quema
+    },
+
+    /**
+     * L1 — micromovimiento social.
+     *
+     * `min` es el piso entre repeticiones, `jitter` el ruido que se le suma
+     * y `prob` la probabilidad de que el disparo produzca algo. Las tres
+     * importan: sin `prob` el gesto es predecible aunque el intervalo varíe.
+     *
+     * Si se ve robótico, subí `jitter` y bajá `prob`.
+     */
+    SOCIAL: {
+      RECENT_SPEECH_MS: 6000,   // ventana para "acaba de hablar"
+      JUMP_RANGE: 8,            // hay que tener a alguien así de cerca para saltar
+
+      mirarAQuienHabla:  {min: 1500,  jitter: 1000,  prob: 1.0},
+      seguirConLaMirada: {min: 6000,  jitter: 8000,  prob: 0.6},
+      miradaPerdida:     {min: 8000,  jitter: 12000, prob: 0.5},
+      saltitoDeAlegria:  {min: 15000, jitter: 25000, prob: 0.35},
+      agacharse:         {min: 20000, jitter: 40000, prob: 0.3},
+      asentirSolita:     {min: 12000, jitter: 18000, prob: 0.4},
+    },
+  },
+
+  /**
+   * L3 — bucle de objetivo. El agente decide su próximo paso contra el
+   * mundo real en vez de seguir un plan precalculado.
+   */
+  AGENT: {
+    DECISION_INTERVAL_MS: 4000,   // pausa entre decisiones (la latencia acá no es crítica)
+    MAX_STEPS: 40,                // tope de pasos por objetivo
+    MAX_NO_ACTION: 3,             // respuestas seguidas sin acción → se apaga solo
+    MAX_ERRORS: 5,                // fallos seguidos → abandona el objetivo
+    HISTORY_SIZE: 8,              // pasos recientes que se le muestran al modelo
+  },
+
+  /**
+   * LLM del agente de Minecraft (capa L3).
+   *
+   * `PROVIDER` decide cuál se usa; los demás quedan configurados por si hay
+   * que cambiar. Nunca se hardcodea un proveedor en el código.
+   */
+  LLM: {
+    PROVIDER: 'openai',        // 'openai' | 'gemini'
+    TEMPERATURE: 0.2,
+    MAX_OUTPUT_TOKENS: 1024,
+    TIMEOUT_MS: 60000,
+
+    openai: {
+      apiKey: process.env.OPENAI_API_KEY || '',
+      baseURL: process.env.OPENAI_BASE_URL || '',
+      model: process.env.OPENAI_MODEL_NAME || 'openai.gpt-oss-120b',
+      /**
+       * `response_format: json_object`.
+       *
+       * En FALSE a propósito. Medido contra el gateway actual con
+       * gpt-oss-120b: con el parámetro parsea 1 de cada 4 respuestas, sin él
+       * 4 de 4. El gateway siembra la respuesta con `{` y el modelo emite el
+       * suyo, así que sale la llave de apertura duplicada.
+       *
+       * El prompt ya exige JSON explícitamente, así que no se pierde nada.
+       * Si cambiás de gateway, probá ponerlo en true y medí de nuevo.
+       */
+      jsonMode: false,
+    },
+    gemini: {
+      project: process.env.PROJECT_ID || '',
+      location: process.env.REGION || 'us-central1',
+      model: process.env.MODEL_NAME || '',
+    },
+  },
 };

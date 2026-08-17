@@ -1,29 +1,30 @@
-import primitiveActions from './primitives.js';
+import {ActionRegistry} from './registry.js';
+import movement from './catalog/movement.js';
+import mining from './catalog/mining.js';
+import combat from './catalog/combat.js';
+import items from './catalog/items.js';
+import social from './catalog/social.js';
+import survival from './catalog/survival.js';
+import crafting from './catalog/crafting.js';
 
-class ActionRegistry {
-  constructor() {
-    this.actions = primitiveActions;
-  }
+/**
+ * El catálogo de acciones de Nila.
+ *
+ * Agregar una acción es agregar un objeto a uno de estos archivos: la
+ * documentación del prompt, la validación de argumentos y el ejecutor salen
+ * todos de esa misma declaración.
+ *
+ * Nota: `primitives.js` es la versión vieja de este catálogo y quedó como
+ * referencia. Ya no lo usa nadie; se puede borrar cuando estés conforme.
+ */
+const registry = new ActionRegistry()
+  .registerAll(movement)
+  .registerAll(mining)
+  .registerAll(combat)
+  .registerAll(items)
+  .registerAll(social)
+  .registerAll(survival)
+  .registerAll(crafting);
 
-  getAction(name) {
-    return this.actions[name];
-  }
-
-  getAllActions() {
-    return this.actions;
-  }
-
-  getActionsList() {
-    return Object.keys(this.actions).map(name => ({
-      name,
-      description: this.actions[name].description,
-      params: this.actions[name].params
-    }));
-  }
-
-  hasAction(name) {
-    return this.actions.hasOwnProperty(name);
-  }
-}
-
-export default new ActionRegistry();
+export default registry;
+export {ActionRegistry, tiempoLimite} from './registry.js';

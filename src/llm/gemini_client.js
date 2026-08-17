@@ -47,7 +47,7 @@ class LLMClient {
 
       // Validar acciones
       for (const action of parsed.actions) {
-        if (!actionRegistry.hasAction(action.name)) {
+        if (!actionRegistry.has(action.name)) {
           throw new Error(`Acción desconocida: ${action.name}`);
         }
       }

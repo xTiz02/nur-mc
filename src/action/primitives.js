@@ -112,7 +112,10 @@ const primitiveActions = {
         throw new Error(`No encontré al jugador "${playerName}" cercano`);
       }
 
-      const target = bot.getPlayer(playerName);
+      // `bot.getPlayer` no existe en mineflayer — era un copy/paste de
+      // `bot.hawkEye.getPlayer`, que sí existe pero es del plugin de arco.
+      // pvp.attack espera la entidad, no el objeto player.
+      const target = bot.players[playerName]?.entity;
 
       if (!target) {
         throw new Error(`No encontré al jugador "${playerName}"`);
@@ -462,7 +465,9 @@ const primitiveActions = {
     execute: async (bot, params, cm) => {
       const {itemType} = params;
       const items = Object.values(bot.entities).filter(e => {
-        return e.objectType === 'Item' &&
+        // (archivo superseded por src/action/catalog/) `objectType` es un
+        // alias deprecado que loguea en cada acceso.
+        return (e.name === 'item' || e.displayName === 'Item') &&
           e.position.distanceTo(bot.entity.position) < config.OBSERVATION_DISTANCE &&
           (!itemType || e.name === itemType);
       });

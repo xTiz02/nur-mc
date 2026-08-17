@@ -1,48 +1,72 @@
 import 'dotenv/config';
 import MinecraftBot from './nila.js';
-import LLMClient from './src/llm/gemini_client.js';
-import ActionExecutor from './src/action/executor.js';
-import SocketIOClient from './socket-client.js';
-import AgentManager from "./src/manager/agent.js";
-import AttackManager from "./src/manager/attacked.js";
-import ContextManger from "./src/manager/context.js";
+import {buildLLMClient} from './src/llm/factory.js';
+import {ObjectiveLoop} from './src/agent/objective_loop.js';
+import {NilaBridge} from './src/bridge/nila_bridge.js';
+import {EventFilter} from './src/bridge/event_filter.js';
+import config from './util/constants.js';
 
+/**
+ * Arranque del agente de Minecraft.
+ *
+ * Orden de armado, que importa:
+ *   1. bot + core (slot, interrupción, narración) + capas L0/L1
+ *   2. LLM (L3 lo necesita)
+ *   3. bucle de objetivo (L3)
+ *   4. puente con Nila + filtro de eventos
+ *
+ * El agente funciona SOLO aunque Nila no esté: los reflejos y el
+ * micromovimiento no dependen de nadie. Sin Nila simplemente no le llegan
+ * objetivos.
+ */
 async function main() {
-  console.log('MINECRAFT BOT');
+  console.log('═══ AGENTE DE MINECRAFT — NILA ═══\n');
 
   try {
-    // 1. Conectar bot de Minecraft
     const minecraftBot = new MinecraftBot();
     await minecraftBot.connect();
     const bot = minecraftBot.getBot();
+    const slot = minecraftBot.slot;
 
-    // 2. Inicializar LLM Client
-    console.log('\n Inicializando cliente Gemini...');
-    const llmClient = new LLMClient();
+    console.log(`\n[llm] proveedor: ${config.LLM.PROVIDER}`);
+    const llm = await buildLLMClient();
+    console.log(`[llm] modelo: ${llm.model}`);
 
-    // 3. Inicializar Action Executor
-    // console.log('️ Inicializando ejecutor de acciones...');
+    // El puente se declara antes del bucle para poder pasarle el reporte,
+    // y el bucle antes de conectar para que el puente lo tenga listo.
+    let bridge = null;
+    const loop = new ObjectiveLoop(bot, slot, llm, {
+      onReport: (r) => bridge?.sendEvent({
+        tipo: r.tipo,
+        mensaje: r.mensaje,
+        objetivo: r.objetivo || '',
+      }),
+    });
 
-    // 4. Iniciar servidor WebSocket
-    console.log(' Iniciando servidor WebSocket...');
-    const context = new ContextManger()
-    const executor = new ActionExecutor(bot,context);
-    minecraftBot.setExecutor(executor);
-    const agent = new AgentManager(bot, llmClient,context,executor);
-    const socketClient = new SocketIOClient(bot, agent);
-    socketClient.connect();
-    // await new Promise(resolve => setTimeout(resolve, 2000));
-    const attack = new AttackManager(socketClient,context,bot)
-    context.setSio(socketClient)
-    agent.setAttackManager(attack);
-    minecraftBot.setAgent(agent);
-    console.log('\n Sistema completamente inicializado');
-    console.log(' Esperando conexión del Agente Python...\n');
+    bridge = new NilaBridge(bot, slot, loop);
+    bridge.connect();
 
-    // Manejo de señales para cerrar limpiamente
-    process.on('SIGINT', () => {
-      console.log('\n\n Cerrando sistema...');
-      socketClient.disconnect();
+    const filtro = new EventFilter(bot, bridge);
+
+    minecraftBot.setAgent({
+      // Compatibilidad con los handlers de nila.js, que preguntan si hay
+      // algo ejecutándose antes de tocar la cámara.
+      isExecuting: () => slot.busy,
+      botIsMoving: () => bot.pathfinder?.isMoving?.() || false,
+      setIsMoving: () => {},
+      executeRegisteredAttack: () => {},
+    });
+
+    console.log('\n Sistema listo.');
+    console.log(' Reflejos y micromovimiento andando; esperando a Nila para objetivos.\n');
+
+    process.on('SIGINT', async () => {
+      console.log('\n\n Cerrando...');
+      filtro.stop();
+      loop.stop();
+      bot.layers?.stop();
+      await slot.shutdown().catch(() => {});
+      bridge.disconnect();
       minecraftBot.disconnect();
       process.exit(0);
     });
@@ -53,7 +77,6 @@ async function main() {
   }
 }
 
-// Manejo de errores no capturados
 process.on('unhandledRejection', (error) => {
   console.error(' Promesa rechazada no manejada:', error);
 });
@@ -64,23 +87,3 @@ process.on('uncaughtException', (error) => {
 });
 
 main();
-
-// const mineflayer = require('mineflayer')
-//
-// const bot = mineflayer.createBot({
-//   host: 'localhost', // minecraft server ip
-//   username: 'Bot', // username to join as if auth is `offline`, else a unique identifier for this account. Switch if you want to change accounts
-//   auth: 'offline', // for offline mode servers, you can set this to 'offline'
-//   port: 61251,              // set if you need a port that isn't 25565
-//   // version: false,           // only set if you need a specific version or snapshot (ie: "1.8.9" or "1.16.5"), otherwise it's set automatically
-//   // password: '12345678'      // set if you want to use password-based auth (may be unreliable). If specified, the `username` must be an email
-// })
-//
-// bot.on('chat', (username, message) => {
-//   if (username === bot.username) return
-//   bot.chat(message)
-// })
-//
-// // Log errors and kick reasons:
-// bot.on('kicked', console.log)
-// bot.on('error', console.log)

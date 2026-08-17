@@ -45,6 +45,19 @@ export const WOOL_COLORS = [
 let mc_version = '1.20';
 let mcdata = null;
 
+/**
+ * Acceso perezoso a minecraft-data.
+ *
+ * Antes sólo se inicializaba en el 'login', así que cualquier consulta previa
+ * reventaba o se salteaba en silencio — y la validación de nombres de bloque
+ * dependía de eso. Ahora arranca con la versión por defecto y se reemplaza
+ * con la real cuando el bot entra.
+ */
+function data() {
+  if (!mcdata) mcdata = minecraftData(mc_version);
+  return mcdata;
+}
+
 export function initBot() {
 
   const bot = mineflayer.createBot({
@@ -84,6 +97,19 @@ export function isHuntable(mob) {
   return animals.includes(mob.name.toLowerCase()) && !mob.metadata[16]; // metadata 16 is not baby
 }
 
+/**
+ * ¿Es un ítem tirado en el suelo?
+ *
+ * NO usar `entity.objectType`: en prismarine-entity 2.x es un alias
+ * deprecado de `displayName` que imprime un `console.trace` en CADA acceso.
+ * Recorrer las entidades del mundo con eso inunda la consola.
+ *
+ * Se chequean las dos formas porque el nombre cambió entre versiones.
+ */
+export function isDroppedItem(entity) {
+  return entity?.name === 'item' || entity?.displayName === 'Item';
+}
+
 // Función para verificar si un mob es hostil
 export function isHostile(mob) {
   if (!mob || !mob.name) return false;
@@ -107,12 +133,12 @@ export function mustCollectManually(blockName) {
 // para que primero aparezcan las que usan ingredientes más “comunes”.
 export function getItemCraftingRecipes(itemName) {
   let itemId = getItemId(itemName);
-  if (!mcdata.recipes[itemId]) {
+  if (!data().recipes[itemId]) {
     return null;
   }
 
   let recipes = [];
-  for (let r of mcdata.recipes[itemId]) {
+  for (let r of data().recipes[itemId]) {
     let recipe = {};
     let ingredients = [];
     if (r.ingredients) {
@@ -156,7 +182,7 @@ export function getItemCraftingRecipes(itemName) {
 
 
 export function getItemId(itemName) {
-  let item = mcdata.itemsByName[itemName];
+  let item = data().itemsByName[itemName];
   if (item) {
     return item.id;
   }
@@ -164,7 +190,7 @@ export function getItemId(itemName) {
 }
 
 export function getItemName(itemId) {
-  let item = mcdata.items[itemId]
+  let item = data().items[itemId]
   if (item) {
     return item.name;
   }
@@ -172,7 +198,7 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-  let block = mcdata.blocksByName[blockName];
+  let block = data().blocksByName[blockName];
   if (block) {
     return block.id;
   }
@@ -180,7 +206,7 @@ export function getBlockId(blockName) {
 }
 
 export function getBlockName(blockId) {
-  let block = mcdata.blocks[blockId]
+  let block = data().blocks[blockId]
   if (block) {
     return block.name;
   }
@@ -188,7 +214,7 @@ export function getBlockName(blockId) {
 }
 
 export function getEntityId(entityName) {
-  let entity = mcdata.entitiesByName[entityName];
+  let entity = data().entitiesByName[entityName];
   if (entity) {
     return entity.id;
   }
@@ -200,8 +226,8 @@ export function getAllItems(ignore) {
     ignore = [];
   }
   let items = []
-  for (const itemId in mcdata.items) {
-    const item = mcdata.items[itemId];
+  for (const itemId in data().items) {
+    const item = data().items[itemId];
     if (!ignore.includes(item.name)) {
       items.push(item);
     }

@@ -1,0 +1,352 @@
+import config from '../../util/constants.js';
+import registry, {tiempoLimite} from '../action/index.js';
+import {parseJsonLoose} from '../llm/llm_client.js';
+import {buildOrderPrompt, buildStepPrompt, buildSystemPrompt} from './prompts.js';
+import {getWorldState} from './world_state.js';
+
+const A = config.AGENT;
+
+/**
+ * L3 — el bucle de objetivo.
+ *
+ * Esta capa es la dueña de los pasos. Nila manda un objetivo en lenguaje
+ * natural; acá se decide paso a paso contra el mundo real y se re-planifica
+ * solo cuando algo falla. Nila se entera del resultado, no de cada paso.
+ *
+ * Salvaguardas (todas aprendidas de Mindcraft):
+ *   - N respuestas seguidas sin acción → se apaga solo. Un bot que filosofa
+ *     en vez de actuar deja de quemar API.
+ *   - Tope de pasos por objetivo.
+ *   - N fallos seguidos → abandona y lo reporta.
+ */
+export class ObjectiveLoop {
+  constructor(bot, slot, llm, {onReport = null} = {}) {
+    this.bot = bot;
+    this.slot = slot;
+    this.llm = llm;
+    this._onReport = onReport;   // se llama cuando hay algo que contarle a Nila
+
+    this.objective = null;
+    this._running = false;
+    this._history = [];
+    this._lastResult = null;
+    this._systemPrompt = buildSystemPrompt();
+    // Generación del bucle. Sin esto, al reemplazar un objetivo el bucle
+    // viejo seguía vivo junto al nuevo: `clearObjective` baja `_running` pero
+    // `setObjective` lo vuelve a subir antes de que el viejo alcance a
+    // chequearlo, así que su `while` lo veía en true y seguía girando.
+    this._gen = 0;
+  }
+
+  get active() {
+    return this._running;
+  }
+
+  /** Estado que se sube a Nila dentro del <ENVIRONMENT>. */
+  snapshot() {
+    return {
+      objetivo: this.objective,
+      activo: this._running,
+      pasos: this._history.map(h => ({accion: h.accion, resultado: h.resultado})),
+    };
+  }
+
+  // ── API que usa Nila ──────────────────────────────────────────────────────
+
+  /**
+   * Fija el objetivo. Singleton: uno nuevo reemplaza al anterior, y eso es
+   * algo que Nila puede narrar ("bueno, dejo la casa, vamos a la cueva").
+   */
+  async setObjective(text, {reiniciar = false} = {}) {
+    const nuevo = String(text || '').trim();
+    if (!nuevo) return;
+
+    // IDEMPOTENTE. Nila re-emite el objetivo activo en casi todos sus turnos
+    // ("sigo con lo mismo"), y tratar eso como un reemplazo era catastrófico:
+    // interrumpía la acción en curso, el bucle re-decidía, veía que ya estaba
+    // haciéndolo y reportaba "cumplido", lo que le generaba otro turno a Nila,
+    // que volvía a mandar el mismo objetivo. Bucle infinito por un no-op.
+    //
+    // EXCEPCIÓN: `reiniciar`. Si el objetivo llega porque una persona dijo
+    // que NO está pasando ("no me estás seguiendo"), ignorarlo por repetido
+    // sería tragarse la corrección. Ahí se arranca de cero aunque el texto
+    // sea idéntico: el estado interno decía que iba bien y el humano, que
+    // está mirando el juego, dice que no.
+    if (this._running && mismoObjetivo(this.objective, nuevo) && !reiniciar) {
+      console.log(`[L3] ya estoy en "${nuevo}", sigo con lo mío`);
+      return;
+    }
+    if (reiniciar && this._running && mismoObjetivo(this.objective, nuevo)) {
+      console.log(`[L3] reinicio forzado de "${nuevo}" (alguien dijo que no estaba pasando)`);
+      await this.clearObjective({silent: true});
+    }
+
+    if (this._running) {
+      // NO se reporta el reemplazo. El único que fija objetivos es Nila, así
+      // que avisarle sería contarle algo que acaba de hacer ella, y ese eco
+      // le genera otro turno.
+      console.log(`[L3] reemplazo: "${this.objective}" → "${nuevo}"`);
+      await this.clearObjective({silent: true});
+    }
+
+    const gen = ++this._gen;
+    this.objective = nuevo;
+    this._history = [];
+    this._lastResult = null;
+    this._running = true;
+
+    console.log(`[L3] objetivo: ${nuevo}`);
+    this._loop(gen).catch(err => {
+      console.error(`[L3] el bucle murió: ${err.message}`);
+      if (gen === this._gen) this._running = false;
+    });
+  }
+
+  async clearObjective({silent = false} = {}) {
+    if (!this._running && !this.objective) return;
+    this._running = false;
+    const anterior = this.objective;
+    this.objective = null;
+    await this.slot.stop();
+    if (!silent && anterior) {
+      this._report('objetivo_cancelado', `Dejé de intentar "${anterior}".`);
+    }
+  }
+
+  /**
+   * Orden directa e inmediata. Pisa lo que esté haciendo, ejecuta UNA acción
+   * y devuelve el control al objetivo si había uno.
+   */
+  async order(text) {
+    const raw = await this.llm.complete({
+      systemPrompt: this._systemPrompt,
+      userPrompt: buildOrderPrompt({order: text, bot: this.bot}),
+      jsonOutput: true,
+    });
+
+    const decision = parseJsonLoose(raw);
+    if (!decision) {
+      this._report('orden_incomprendida', `No entendí qué hacer con "${text}".`);
+      return null;
+    }
+    if (!decision.accion) {
+      this._report('orden_imposible', decision.motivo || `No puedo hacer eso.`);
+      return null;
+    }
+
+    return this._runAction(decision.accion);
+  }
+
+  stop() {
+    this._running = false;
+  }
+
+  // ── Internos ──────────────────────────────────────────────────────────────
+
+  async _loop(gen) {
+    let pasos = 0;
+    let sinAccion = 0;
+    let errores = 0;
+
+    // `gen !== this._gen` significa que otro objetivo tomó el control: este
+    // bucle es el viejo y tiene que morirse sin tocar nada.
+    while (this._running && this.objective && gen === this._gen) {
+      if (pasos++ >= A.MAX_STEPS) {
+        this._report('objetivo_agotado',
+          `Le di muchas vueltas a "${this.objective}" y no salió. Lo dejo.`);
+        break;
+      }
+
+      this._logContexto(pasos);
+
+      const raw = await this.llm.complete({
+        systemPrompt: this._systemPrompt,
+        userPrompt: buildStepPrompt({
+          objective: this.objective,
+          bot: this.bot,
+          history: this._history.slice(-A.HISTORY_SIZE),
+          lastResult: this._lastResult,
+        }),
+        jsonOutput: true,
+      });
+
+      if (!this._running || gen !== this._gen) break;   // la cancelaron o la reemplazaron mientras pensaba
+
+      const decision = parseJsonLoose(raw);
+      if (!decision) {
+        // Respuesta vacía o rota. Pasa; se cuenta como turno sin acción para
+        // que no gire para siempre contra un modelo que no responde.
+        console.warn('[L3] respuesta del modelo ilegible');
+        if (++sinAccion >= A.MAX_NO_ACTION) {
+          this._report('objetivo_abandonado', `Me trabé pensando en "${this.objective}".`);
+          break;
+        }
+        await this._pausa();
+        continue;
+      }
+
+      if (decision.razonamiento) console.log(`[L3]    piensa: ${decision.razonamiento}`);
+      if (decision.accion?.nombre) {
+        console.log(`[L3]    → ${decision.accion.nombre}(${JSON.stringify(decision.accion.args || {})})`);
+      }
+
+      if (decision.listo) {
+        this._report('objetivo_cumplido', `Listo: ${this.objective}.`);
+        break;
+      }
+
+      if (decision.abandonar) {
+        this._report('objetivo_imposible',
+          decision.motivo || `No puedo con "${this.objective}".`);
+        break;
+      }
+
+      if (!decision.accion?.nombre) {
+        if (++sinAccion >= A.MAX_NO_ACTION) {
+          this._report('objetivo_abandonado',
+            `Estuve dando vueltas con "${this.objective}" sin hacer nada. Lo dejo.`);
+          break;
+        }
+        await this._pausa();
+        continue;
+      }
+      sinAccion = 0;
+
+      const salida = await this._runAction(decision.accion);
+      this._lastResult = salida.texto;
+      this._history.push({accion: salida.etiqueta, resultado: salida.texto});
+
+      // Que la interrumpan no cuenta como fallo: significa que algo más
+      // importante pasó (un reflejo, una orden de Nila).
+      if (salida.status === 'interrupted') {
+        await this._pausa();
+        continue;
+      }
+
+      errores = salida.status === 'ok' ? 0 : errores + 1;
+      if (errores >= A.MAX_ERRORS) {
+        this._report('objetivo_trabado',
+          `Vengo fallando seguido con "${this.objective}". Lo dejo por ahora.`);
+        break;
+      }
+
+      await this._pausa();
+    }
+
+    // Sólo el bucle vigente puede declarar que no hay objetivo. Si esto es
+    // un bucle viejo saliendo, dejarlo limpiar borraría el objetivo nuevo.
+    if (gen === this._gen) {
+      this._running = false;
+      this.objective = null;
+    }
+  }
+
+  /**
+   * Valida y ejecuta una acción propuesta por el modelo.
+   *
+   * Los errores de validación vuelven como texto legible y entran al
+   * historial: el error ES la señal para que el modelo se corrija en el
+   * turno siguiente.
+   */
+  async _runAction(propuesta) {
+    const nombre = propuesta?.nombre;
+    const args = propuesta?.args || {};
+    const etiqueta = `${nombre}(${JSON.stringify(args)})`;
+
+    const action = registry.get(nombre);
+    if (!action) {
+      const texto = `La acción "${nombre}" no existe.`;
+      console.warn(`[L3] ${texto}`);
+      return {status: 'error', texto, etiqueta};
+    }
+
+    const check = registry.validate(nombre, args);
+    if (!check.ok) {
+      const texto = `Argumentos mal: ${check.errors.join('; ')}`;
+      console.warn(`[L3] ${nombre}: ${texto}`);
+      return {status: 'error', texto, etiqueta};
+    }
+
+    const outcome = await this.slot.run(
+      `action:${nombre}`,
+      (bot) => action.execute(bot, check.args),
+      {timeoutMs: tiempoLimite(action)},
+    );
+
+    const texto = outcome.error
+      ? `Falló: ${outcome.error}`
+      : (outcome.narration || `${nombre} terminó.`);
+
+    console.log(`[L3] ${nombre} → ${outcome.status}: ${texto.split('\n')[0]}`);
+    return {status: outcome.status, texto, etiqueta, outcome};
+  }
+
+  /**
+   * Lo relevante del prompt que se le va a mandar al modelo, en pocas líneas.
+   *
+   * El prompt entero son miles de caracteres y volcarlo tapa todo lo demás.
+   * Lo que hace falta para depurar es: qué está persiguiendo, cómo ve el
+   * mundo y qué pasó en el paso anterior — que es exactamente lo que hace
+   * que elija una acción u otra.
+   */
+  _logContexto(paso) {
+    try {
+      const w = getWorldState(this.bot);
+      const inv = Object.entries(w.inventario || {})
+        .sort((a, b) => b[1] - a[1]).slice(0, 6)
+        .map(([k, v]) => `${v} ${k}`).join(', ') || 'vacío';
+      const jugadores = (w.jugadores || [])
+        .map(p => `${p.nombre}(${p.distancia})`).join(' ') || '-';
+      const criaturas = (w.entidades || []).slice(0, 4)
+        .map(e => `${e.nombre}(${e.distancia})`).join(' ') || '-';
+
+      console.log(`[L3] ── paso ${paso} ─ objetivo: ${this.objective}`);
+      console.log(`[L3]    yo: vida ${w.vida}/20 · comida ${w.comida}/20 · ${w.momento} · en mano ${w.enLaMano || 'nada'}`);
+      console.log(`[L3]    jugadores: ${jugadores} · criaturas: ${criaturas}`);
+      console.log(`[L3]    bloques: ${(w.bloques || []).slice(0, 8).join(', ') || '-'}`);
+      console.log(`[L3]    inventario: ${inv}`);
+      if (this._lastResult) {
+        console.log(`[L3]    último paso: ${unaLinea(this._lastResult)}`);
+      }
+    } catch (err) {
+      console.warn(`[L3] no pude loguear el contexto: ${err.message}`);
+    }
+  }
+
+  _pausa() {
+    return new Promise(r => setTimeout(r, A.DECISION_INTERVAL_MS));
+  }
+
+  /** Lo único que sube a Nila: hitos, no cada paso. */
+  _report(tipo, mensaje) {
+    console.log(`[L3→Nila] ${tipo}: ${mensaje}`);
+    if (this._onReport) {
+      try {
+        this._onReport({tipo, mensaje, objetivo: this.objective});
+      } catch (err) {
+        console.warn(`[L3] el reporte falló: ${err.message}`);
+      }
+    }
+  }
+}
+
+/**
+ * ¿Es el mismo objetivo? Comparación laxa: el LLM escribe "Seguir a Piero" y
+ * "seguir a piero " en turnos distintos queriendo decir lo mismo.
+ */
+function mismoObjetivo(a, b) {
+  const norm = (s) => String(s || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return norm(a) === norm(b);
+}
+
+/** Aplasta una narración multilínea para que entre en una línea de log. */
+function unaLinea(texto, max = 120) {
+  const t = String(texto).split('\n').map(l => l.trim()).filter(Boolean).join(' · ');
+  return t.length > max ? t.slice(0, max) + '…' : t;
+}
+
+

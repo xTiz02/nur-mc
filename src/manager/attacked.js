@@ -17,8 +17,18 @@ class AttackManager {
     this.aggroMobs = new Map();   // { mobName => timestamp }
   }
 
+  /**
+   * Registra que un mob la atacó.
+   *
+   * Ya NO pelea: defenderse es un reflejo de L0
+   * (`src/layers/reflexes.js` → `defenderse`). Tener dos sistemas llamando a
+   * `bot.pvp.attack` en paralelo es exactamente el problema de acciones
+   * peleándose por el bot que el slot único vino a resolver.
+   *
+   * Acá queda sólo lo que este manager hace bien: llevar la cuenta de quién
+   * la está agrediendo, que es información de contexto.
+   */
   async registerMobAttack(attackerName, victimName, weaponName) {
-// 1. Buscar entidad del atacante
     const mob = this.bot.nearestEntity(
       e =>
         e.name === attackerName &&
@@ -27,14 +37,7 @@ class AttackManager {
 
     if (!mob) return; // ya no existe
 
-    // 2. Guardar en la lista de mobs agresores
     this.aggroMobs.set(attackerName, Date.now());
-
-    // 3. Si no estamos defendiendo → iniciar defensa
-    if (!this.isDefending) {
-      this.isDefending = true;
-      await this.startDefenseLoop();
-    }
   }
 
   registerAttack(attackerName, victimName, weaponName) {
@@ -92,52 +95,12 @@ class AttackManager {
     }, this.windowMs);
   }
 
-  async startDefenseLoop() {
-    while (this.isDefending) {
-
-      // 1. Seleccionar el mob más cercano de la lista
-      const mobs = [...this.aggroMobs.keys()]
-        .map(name => this.bot.nearestEntity(e =>
-          e.name === name &&
-          e.position.distanceTo(this.bot.entity.position) < config.OBSERVATION_DISTANCE))
-        .filter(e => e)  // entidades válidas
-        .sort((a, b) =>
-          a.position.distanceTo(this.bot.entity.position) -
-          b.position.distanceTo(this.bot.entity.position)
-        );
-
-      if (mobs.length === 0) {
-        this.isDefending = false;
-        this.currentTarget = null;
-        return;
-      }
-
-      const target = mobs[0];
-      this.currentTarget = target;
-
-      this.cm.set({
-        state: `Defendiéndome del mob ${target.name}`,
-        time: new Date()
-      },false);
-
-      // 2. Atacar con timeout corto para permitir cambiar de target rápido
-      try {
-        await Promise.race([
-          this.bot.pvp.attack(target),
-          this.shortTimeout(2500)   // 2.5 segundos
-        ]);
-      } catch (err) {
-        console.log("Error de pvp:", err.message);
-      }
-
-      // 3. Si el mob murió → quitarlo de aggro
-      if (!this.bot.entities[target.id]) {
-        this.aggroMobs.delete(target.name);
-      }
-
-      // 4. Pausa corta antes del siguiente ciclo
-      await this.shortTimeout(200);
-    }
+  /** Mobs que la agredieron hace poco. Lo lee el contexto, no pelea. */
+  aggroActivo(ventanaMs = 15000) {
+    const ahora = Date.now();
+    return [...this.aggroMobs.entries()]
+      .filter(([, t]) => ahora - t < ventanaMs)
+      .map(([name]) => name);
   }
 
   shortTimeout(ms) {

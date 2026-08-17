@@ -100,7 +100,7 @@ class AgentManager {
   }
 
   async stopExecution() {
-    this.executor.stopExecution();
+    await this.executor.stopExecution();
   }
 
   isExecuting() {

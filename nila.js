@@ -10,6 +10,10 @@ import onSave from './src/mc/observation/onSave.js';
 import {Vec3} from 'vec3';
 //TEST
 import {initBot} from "./util/mcData.js";
+import {installCore} from './src/core/index.js';
+import {installLayers} from './src/layers/index.js';
+// TEMPORAL: pruebas del core. `tryAction` sirve para probar una acción suelta.
+import {runProbe, tryAction} from './src/dev/slot_probe.js';
 
 class MinecraftBot {
   constructor(context) {
@@ -18,6 +22,8 @@ class MinecraftBot {
     this.agent = null;
     this.context = context;
     this.executor = null;
+    this.slot = null;
+    this.layers = null;
   }
 
   setExecutor(executor) {
@@ -71,6 +77,14 @@ class MinecraftBot {
         // Inyectar parches
         injectPatches(this.bot);
 
+        // Core: interrupción cooperativa + narración + slot único de acción.
+        // Va después de los plugins porque el corte duro los referencia.
+        this.slot = installCore(this.bot);
+
+        // L0 reflejos + L1 micromovimiento social. Va después del core
+        // porque los reflejos toman el slot para pisar la acción en curso.
+        this.layers = installLayers(this.bot, this.slot);
+
         // Añadir Vec3 al bot para facilitar acceso
         this.bot.Vec3 = Vec3;
 
@@ -85,6 +99,16 @@ class MinecraftBot {
         // this.bot.pathfinder.setMovements(movements);
         //TEST ACTIONS
         setTimeout(async () => {
+          // ─────────── PRUEBA DEL CORE (temporal) ───────────
+          // Ajustá PLAYER y BLOCK en src/dev/slot_probe.js.
+          // El 3er argumento elige la prueba: 0 | 1 | 2 | 3 | 4 | 'todas'
+          // await runProbe(this.bot, this.slot, 'todas');
+
+          // Para probar una acción suelta (craftear, dormir, pescar, plantar):
+          // await tryAction(this.bot, this.slot, 'craftItem', {itemName: 'stick'});
+          // await tryAction(this.bot, this.slot, 'fish', {times: 1});
+          // ──────────────────────────────────────────────────
+
           // const randomActiond = primitiveActions.hitPlayerWhitBowForLoop;
           // try {
           //   console.log('Iniciando randomAction de atacar jugador con arco en bucle...');
@@ -200,26 +224,9 @@ class MinecraftBot {
         }, 3000);
 
       });
-      this.bot.on("physicsTick", () => {
-        if (this.agent.isExecuting() || this.agent.botIsMoving()) {
-          return;
-        }
-        const target = this.bot.nearestEntity(entity =>
-          entity.type === "player" &&
-          entity.username !== this.bot.username &&
-          this.bot.entity.position.distanceTo(entity.position) <= config.OBSERVATION_DISTANCE / 2
-        );
-
-        if (!target) return;
-
-        // Validar entidad cargada
-        if (!target.position || !isFinite(target.position.x)) return;
-
-        // Mirar la cara del jugador
-        const lookPos = target.position.offset(0, 1.6, 0);
-
-        this.bot.lookAt(lookPos, true);
-      });
+      // La mirada al jugador cercano que había acá pasó a la capa social
+      // (src/layers/social.js). Corría en cada physicsTick — 20 veces por
+      // segundo — y no se podía silenciar durante una acción.
 
       this.bot.on('path_update', (results) => {
         // console.log(` Path update: ${results.status}`); // outputs 'noPath', 'success', 'partial'
@@ -270,7 +277,7 @@ class MinecraftBot {
 
       this.bot.on('death', () => {
         console.log(' Bot murió');
-        this.bot.chat('Me morí ...');
+        // this.bot.chat('Me morí ...');
       });
 
       // this.bot.on('health', () => {
