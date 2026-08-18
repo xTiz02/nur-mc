@@ -1,6 +1,8 @@
 import pathfinder from 'mineflayer-pathfinder';
 import config from '../../util/constants.js';
 import {isHostile} from '../../util/mcData.js';
+import {enemigoCerca} from './threat.js';
+import {equiparMejorArma, pelearCon} from '../core/pelea.js';
 
 const {goals} = pathfinder;
 const R = config.LAYERS.REFLEX;
@@ -94,30 +96,64 @@ export default [
   {
     name: 'defenderse',
     layer: 0,
-    description: 'Si hay un mob hostil cerca, lo ataca.',
+    description: 'Si hay un enemigo cerca, lo ataca antes de que la ataque él.',
     interrupts: ['all'],
     minIntervalMs: 1000,
     timeoutMs: 30000,
+    // Un enemigo A OCHO BLOQUES no es una amenaza hipotética: si está ahí,
+    // en unos segundos la está golpeando. Por eso el reflejo no espera a que
+    // le peguen — eso ya sería tarde y además la deja peleando con menos vida.
+    //
+    // A quién se considera enemigo lo decide `threat.js`: lista blanca, más
+    // los neutrales que hayan pegado primero. Acá NO se re-chequea el
+    // creeper: no está en la lista, así que ya no puede aparecer.
     shouldRun: (bot) => {
       if (!bot.entity || bot.health <= R.LOW_HEALTH) return false;   // eso lo maneja huirConVidaBaja
-      const enemigo = bot.nearestEntity(e => isHostile(e) &&
-        e.position.distanceTo(bot.entity.position) < R.HOSTILE_RANGE);
-      if (!enemigo) return false;
-      // Los creepers no se persiguen: acercarse es exactamente lo que no hay
-      // que hacer. Que se encargue huirConVidaBaja si hace falta.
-      return enemigo.name !== 'creeper';
+      return !!enemigoCerca(bot);
     },
     run: async (bot) => {
-      const enemigo = bot.nearestEntity(e => isHostile(e) &&
-        e.position.distanceTo(bot.entity.position) < R.HOSTILE_RANGE);
+      const enemigo = enemigoCerca(bot);
       if (!enemigo) return;
 
-      bot.narrate(`Me defiendo de un ${enemigo.name}.`);
-      await bot.pvp.attack(enemigo);
+      // El nombre se guarda ANTES de pelear: si lo mata, la entidad se va del
+      // mundo y `enemigo.name` puede quedar en nada justo cuando hay que
+      // contar qué pasó.
+      const quien = enemigo.name;
+      const id = enemigo.id;
+      // Va montado en algo (el zombie bebé arriba del pollo). Se lo cuenta
+      // aparte porque lo que se mata es la montura, no él, y narrar "maté al
+      // zombie" cuando el zombie sigue vivo en el piso sería mentirle a Nila.
+      const montura = enemigo.vehicle?.name || null;
+
+      // Primero el arma. Sin esto peleaba a mano con la espada en el bolsillo:
+      // ni el pvp ni bloodhound equipan nada.
+      const arma = await equiparMejorArma(bot);
+      const conQue = arma ? `con ${arma}` : 'a mano limpia';
+      bot.narrate(montura
+        ? `Me defiendo de un ${quien} montado en un ${montura}, ${conQue}.`
+        : `Me defiendo de un ${quien} ${conQue}.`);
+
+      let final;
       try {
-        await bot.waitForEvent(['entityGone', 'stoppedAttacking'], 20000);
+        final = await pelearCon(bot, enemigo);
       } finally {
         await bot.pvp.stop();
+      }
+
+      // El desenlace también se narra, y no es cosmético: es lo único que
+      // termina llegando a Nila. Sin esta línea, la bitácora dice que se puso
+      // a pelear y nunca dice cómo terminó.
+      if (final === 'muerto' && montura) {
+        // Cayó la montura, no el jinete. El zombie queda en el piso y ya con
+        // posición real: el tick siguiente lo agarra como a cualquier otro.
+        bot.narrate(`Maté al ${montura} que traía al ${quien}.`);
+      } else if (final === 'muerto') {
+        bot.narrate(`Maté al ${quien}.`);
+        bot.rencores?.olvidar({id});
+      } else if (final === 'escapo') {
+        bot.narrate(`El ${quien} se alejó y lo dejé ir.`);
+      } else {
+        bot.narrate(`Dejé de pelear con el ${quien}.`);
       }
     },
   },
@@ -155,6 +191,16 @@ export default [
     _stuckSince: 0,
     shouldRun(bot, ctx) {
       if (!bot.entity) return false;
+      // Peleando NO está trabada. El pvp le pone un GoalFollow al objetivo, así
+      // que el pathfinder dice "me muevo" mientras ella se queda al lado del
+      // mob dándole golpes — que es exactamente el patrón que este reflejo
+      // busca. Sin esta línea, una pelea que pase de `STUCK_MS` se corta sola
+      // para "desatascarse" de nada.
+      if (bot.pvp?.target) {
+        this._stuckSince = 0;
+        this._lastPos = null;
+        return false;
+      }
       if (!bot.pathfinder?.isMoving?.()) {
         this._stuckSince = 0;
         this._lastPos = null;

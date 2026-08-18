@@ -1,6 +1,7 @@
 import {Weapons} from 'minecrafthawkeye';
 import config from '../../../util/constants.js';
 import {NEAR, findPlayer, goTo, goalNear, nearestEntityNamed, requirePlayer} from './_helpers.js';
+import {equiparMejorArma, pelearCon} from '../../core/pelea.js';
 
 /** Objetivo que puede ser un jugador o un mob, resuelto en ese orden. */
 function resolveTarget(bot, name) {
@@ -53,6 +54,11 @@ export default [
       },
     },
     timeoutMs: 90000,
+    // NO se retoma si un reflejo la corta. Pegarle a alguien es un gesto con
+    // un momento: si a mitad del cachetazo apareció un zombie, volver a
+    // buscar a la persona treinta segundos después ya no se lee como una
+    // broma, se lee como que lo persigue.
+    reanudable: false,
     execute: async (bot, {playerName, mode}) => {
       const target = requirePlayer(bot, playerName);
       const quien = findPlayer(bot, playerName).name;
@@ -81,9 +87,15 @@ export default [
       bot.on('itemDrop', onDrop);
 
       try {
-        await bot.pvp.attack(entity);
-        const {event} = await bot.waitForEvent(['entityGone', 'stoppedAttacking'], 30000);
-        if (!event) {
+        const arma = await equiparMejorArma(bot);
+        if (arma) bot.narrate(`Saco ${arma}.`);
+
+        // Se mira ESTE mob por id, no el evento global `entityGone`. Con el
+        // evento, cualquier entidad que desapareciera cerca — empezando por
+        // los ítems que suelta el propio mob — cortaba la espera, y encima
+        // narraba "lo maté" sin haberlo matado.
+        const final = await pelearCon(bot, entity, {topeMs: 30000});
+        if (final !== 'muerto') {
           bot.narrate(`No pude con el ${mobName}.`);
           return;
         }

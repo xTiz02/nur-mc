@@ -18,6 +18,7 @@
  */
 
 import config from '../../util/constants.js';
+import {StopReason} from '../core/errors.js';
 
 const DEFAULT_INTERVAL_MS = config.LAYERS.TICK_MS;
 
@@ -175,6 +176,10 @@ export class LayerScheduler {
         // quedan sujetos a las mismas reglas que todo lo demás.
         await this.slot.run(`mode:${b.name}`, (bot) => b.run(bot, ctx), {
           timeoutMs: b.timeoutMs ?? 15000,
+          // Se declara que quien pisa es un reflejo, no una orden. Lo que
+          // quedó cortado usa eso para saber que puede retomar: la
+          // interrupción fue una emergencia, no un cambio de planes.
+          reason: StopReason.REFLEX,
         });
       } else {
         // L1 NO toma el slot. Un saltito no puede bloquear el minado.

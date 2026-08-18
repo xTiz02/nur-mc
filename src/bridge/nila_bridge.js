@@ -3,6 +3,10 @@ import config from '../../util/constants.js';
 import {resolvePlayerName} from '../../util/player_names.js';
 import registry, {tiempoLimite} from '../action/index.js';
 import {getWorldState} from '../agent/world_state.js';
+import {StopReason} from '../core/errors.js';
+import {enemigoCerca} from '../layers/threat.js';
+
+const RE = config.REANUDACION;
 
 /**
  * Puente con Nila.
@@ -27,6 +31,9 @@ export class NilaBridge {
     this.loop = loop;
     this.socket = null;
     this.conectado = false;
+    // Habilidad directa que un reflejo cortó y que hay que retomar. Una sola:
+    // ver `_programarReanudacion`.
+    this._pendiente = null;
   }
 
   connect() {
@@ -65,11 +72,15 @@ export class NilaBridge {
       if (!objetivo) return;
       const reiniciar = !!data?.reiniciar;
       console.log(`[nila→mc] objetivo: ${objetivo}${reiniciar ? ' (reinicio)' : ''}`);
+      // Un objetivo nuevo también entierra la habilidad que quedó a medias:
+      // decidió hacer otra cosa.
+      this.olvidarPendiente();
       await this.loop.setObjective(objetivo, {reiniciar});
     });
 
     this.socket.on('mc:clear_objective', async () => {
       console.log('[nila→mc] cancelar objetivo');
+      this.olvidarPendiente();
       // Silencioso: la única que cancela es Nila, así que reportarle
       // "objetivo_cancelado" sería contarle algo que acaba de hacer ella, y
       // ese eco le genera otro turno. Mismo caso que el reemplazo.
@@ -85,6 +96,7 @@ export class NilaBridge {
 
     this.socket.on('mc:stop', async () => {
       console.log('[nila→mc] parar todo');
+      this.olvidarPendiente();
       await this.loop.clearObjective();
       await this.slot.stop();
     });
@@ -173,6 +185,14 @@ export class NilaBridge {
       await this.correrAccion(accion, {}, {gesto: true});
     });
 
+    this.socket.on('mc:sign', async (data) => {
+      const texto = data?.texto;
+      if (!texto) return;
+      console.log(`[nila→mc] cartel: ${texto}`);
+      // Ocupa el cuerpo: puede tener que caminar y picar para hacer lugar.
+      await this.correrAccion('placeSign', {text: texto});
+    });
+
     this.socket.on('mc:get_environment', () => {
       this.sendEnvironment();
     });
@@ -199,7 +219,12 @@ export class NilaBridge {
    * Los errores se reportan a Nila. Es la única forma de que se entere de
    * que lo que pidió no salió — acá no hay un bucle que replanifique.
    */
-  async correrAccion(nombre, args, {gesto = false} = {}) {
+  async correrAccion(nombre, args, {gesto = false, reanudando = false} = {}) {
+    // Cualquier cosa NUEVA que Nila pida cancela lo que había quedado a medias.
+    // Si pidió otra cosa, es que ya no quiere la anterior — retomarla después
+    // sería desobedecerla con dos minutos de retraso.
+    if (!gesto && !reanudando) this.olvidarPendiente();
+
     const accion = registry.get(nombre);
     if (!accion) {
       console.warn(`[nila→mc] la acción '${nombre}' no existe`);
@@ -268,7 +293,92 @@ export class NilaBridge {
         tipo: 'accion_fallida',
         mensaje: `No pude: ${salida.error}`,
       });
+      this.olvidarPendiente();
+      return;
     }
+
+    // La cortó un reflejo: no fue un cambio de planes, fue una emergencia.
+    // Cuando pase, sigue queriendo hacer esto.
+    if (salida.status === 'interrupted' && salida.reason === StopReason.REFLEX) {
+      this._programarReanudacion(nombre, args, accion, reanudando);
+      return;
+    }
+
+    // Terminó, o la cortó una orden nueva. En los dos casos ya no hay deuda.
+    if (reanudando) this.olvidarPendiente();
+  }
+
+  /**
+   * Deja anotado lo que quedó a medias y espera a que se pueda retomar.
+   *
+   * ── Por qué no se retoma en el acto ──
+   *
+   * Porque el reflejo todavía está peleando. Retomar apenas se libera el slot
+   * la haría volver a pescar entre zombie y zombie, y cada vuelta el reflejo
+   * la corta de nuevo: reflejo → retoma → reflejo, que es exactamente el
+   * bucle que el slot detecta y aborta. Se espera a que el slot esté libre Y
+   * a que no queden enemigos cerca.
+   *
+   * Se guarda UNA sola pendiente. Si estaba pescando y algo la cortó dos
+   * veces, sigue siendo "quería pescar", no dos deudas distintas.
+   */
+  _programarReanudacion(nombre, args, accion, reanudando) {
+    if (accion.reanudable === false) return;
+
+    const intentos = (reanudando ? this._pendiente?.intentos ?? 0 : 0) + 1;
+    if (intentos > RE.MAX_INTENTOS) {
+      console.log(`[nila→mc] '${nombre}' se cortó ${intentos} veces; la dejo`);
+      this.olvidarPendiente();
+      return;
+    }
+
+    this.olvidarPendiente();
+    this._pendiente = {nombre, args, intentos, desde: Date.now()};
+    console.log(`[nila→mc] un reflejo cortó '${nombre}'; lo retomo cuando se pueda`);
+
+    // Todo el cuerpo va protegido: esto corre desde un `setTimeout`, donde un
+    // throw no lo atrapa nadie y se lleva puesto el proceso entero.
+    const mirar = () => {
+      try {
+        this._mirarPendiente(mirar);
+      } catch (err) {
+        console.warn(`[nila→mc] al intentar retomar: ${err.message}`);
+        this.olvidarPendiente();
+      }
+    };
+
+    this._pendiente.timer = setTimeout(mirar, RE.ESPERA_MS);
+  }
+
+  /** Una pasada: ¿ya se puede retomar? Si no, se vuelve a mirar más tarde. */
+  _mirarPendiente(mirar) {
+    const p = this._pendiente;
+    if (!p) return;
+
+    if (Date.now() - p.desde > RE.MAX_ESPERA_MS) {
+      console.log(`[nila→mc] no se pudo retomar '${p.nombre}' a tiempo; lo dejo`);
+      this.olvidarPendiente();
+      return;
+    }
+    // Todavía no: o el cuerpo está ocupado (probablemente el reflejo sigue
+    // peleando) o queda algo cerca que lo va a cortar de nuevo.
+    if (this.slot.busy || enemigoCerca(this.bot)) {
+      p.timer = setTimeout(mirar, RE.CHEQUEO_MS);
+      return;
+    }
+
+    // `_pendiente` sigue en pie MIENTRAS se retoma: ahí vive el contador de
+    // intentos, y borrarlo acá lo reiniciaba en cada vuelta — con lo cual el
+    // tope no se alcanzaba nunca. La limpia el final de `correrAccion`.
+    p.timer = null;
+    console.log(`[nila→mc] retomo '${p.nombre}' (intento ${p.intentos})`);
+    this.correrAccion(p.nombre, p.args, {reanudando: true})
+      .catch(err => console.warn(`[nila→mc] al retomar '${p.nombre}': ${err.message}`));
+  }
+
+  olvidarPendiente() {
+    if (this._pendiente?.timer) clearTimeout(this._pendiente.timer);
+    this._pendiente = null;
   }
 
   // ── agente → Nila ────────────────────────────────────────────────────────
@@ -290,6 +400,20 @@ export class NilaBridge {
       const estado = getWorldState(this.bot);
       estado.agente = this.loop ? this.loop.snapshot() : {objetivo: null, activo: false, pasos: []};
       estado.haciendo = this.slot.label || null;
+
+      // Lo que el cuerpo está narrando AHORA, mientras la acción corre. El
+      // buffer de narración es en vivo: si está peleando, la última línea es
+      // "Me defiendo de un zombie". Sólo vale con el slot ocupado — con el
+      // slot libre lo que queda ahí son las sobras de la acción anterior, y
+      // eso ya lo cuenta la bitácora con su fecha.
+      estado.narrando = this.slot.busy
+        ? (this.bot.narration?.[this.bot.narration.length - 1] || null)
+        : null;
+
+      // Qué viene haciendo sola. Es la única vía por la que Nila se entera de
+      // lo que hicieron los reflejos: no genera eventos, viaja pegado al
+      // estado y está ahí cuando el prompt se arma.
+      estado.bitacora = this.bot.bitacora?.reciente() || [];
       return estado;
     } catch (err) {
       console.warn(`[nila] no pude armar el entorno: ${err.message}`);
@@ -322,6 +446,7 @@ export class NilaBridge {
   }
 
   disconnect() {
+    this.olvidarPendiente();
     if (this.socket) this.socket.disconnect();
   }
 }

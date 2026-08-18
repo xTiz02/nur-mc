@@ -1,7 +1,9 @@
 import config from '../../../util/constants.js';
 import {NEAR, findPlayer, nearbyPlayers} from './_helpers.js';
+import {ponerBloque} from './_skills.js';
 
 const G = config.GESTOS.AGACHARSE;
+const C = config.GESTOS.CARTEL;
 
 /** Cuánto dura una postura. Al azar: con tramos fijos parece un metrónomo. */
 function tramo() {
@@ -27,6 +29,49 @@ async function pitchGesture(bot, delta, veces) {
 
 function clampPitch(p) {
   return Math.max(-Math.PI / 2, Math.min(Math.PI / 2, p));
+}
+
+/**
+ * Reparte un texto en las líneas de un cartel, cortando por palabras.
+ *
+ * Corta acá y no en `updateSign` a propósito. mineflayer valida contra el
+ * límite del protocolo (45 por línea) y contra 4 líneas, pero cuando algo no
+ * pasa **no tira**: hace `bot.emit('error', ...)` y se va sin escribir nada.
+ * Un `error` sin handler tumba el proceso, y en el mejor caso el cartel queda
+ * puesto y en blanco. Acá el texto entra siempre, aunque sea recortado.
+ *
+ * Lo que sobra se pierde, y eso está bien: el que narra devuelve lo que quedó
+ * escrito de verdad, así que si se cortó, Nila lo ve y puede hacer un chiste
+ * con eso en vez de creer que escribió un párrafo.
+ */
+function repartirEnLineas(texto) {
+  const lineas = [];
+  let actual = '';
+
+  const cerrar = () => {
+    if (actual) lineas.push(actual);
+    actual = '';
+  };
+
+  for (let palabra of String(texto).trim().split(/\s+/).filter(Boolean)) {
+    // Una palabra más larga que el cartel entero no se puede acomodar: se
+    // parte a lo bruto, que es lo que hace el juego al dibujarla.
+    while (palabra.length > C.ANCHO) {
+      cerrar();
+      lineas.push(palabra.slice(0, C.ANCHO));
+      palabra = palabra.slice(C.ANCHO);
+      if (lineas.length >= C.LINEAS) return lineas.slice(0, C.LINEAS);
+    }
+    if (!actual) actual = palabra;
+    else if (actual.length + 1 + palabra.length <= C.ANCHO) actual += ` ${palabra}`;
+    else {
+      cerrar();
+      actual = palabra;
+    }
+    if (lineas.length >= C.LINEAS) return lineas.slice(0, C.LINEAS);
+  }
+  cerrar();
+  return lineas.slice(0, C.LINEAS);
 }
 
 export default [
@@ -155,6 +200,43 @@ export default [
         bot.setControlState('sneak', false);
       }
       bot.narrate('Me estuve agachando y parando un rato, por nada.');
+    },
+  },
+
+  {
+    name: 'placeSign',
+    description:
+      'Pone un cartel del inventario en el suelo al lado suyo y le escribe ' +
+      'algo. Necesita tener carteles encima; no los fabrica. Entra poco: ' +
+      '4 líneas de unos 15 caracteres.',
+    params: {
+      text: {type: 'string', description: 'qué escribir en el cartel'},
+    },
+    timeoutMs: 60000,
+    execute: async (bot, {text}) => {
+      const lineas = repartirEnLineas(text);
+      if (!lineas.length) throw new Error('No me dijiste qué escribir');
+
+      // Los colgantes terminan en `_sign` igual que los normales, pero van
+      // agarrados de un techo. `ponerBloque` busca un hueco con piso, así que
+      // con uno de ésos la colocación falla y el motivo no se entendería.
+      const item = bot.inventory.items().find(
+        i => i.name.endsWith('_sign') && !i.name.endsWith('_hanging_sign'),
+      );
+      if (!item) throw new Error('No tengo ningún cartel en el inventario');
+
+      const puesto = await ponerBloque(bot, item.name);
+      // El servidor tiene que registrar el block entity antes de aceptar el
+      // texto: `update_sign` sobre un cartel que todavía no existe se descarta
+      // en silencio y queda un cartel en blanco.
+      await bot.safeWait(C.ESPERA_MS);
+
+      const cartel = bot.blockAt(puesto.position);
+      if (!cartel?.name.endsWith('_sign')) {
+        throw new Error('Puse el cartel pero no lo encuentro para escribirle');
+      }
+      bot.updateSign(cartel, lineas.join('\n'));
+      bot.narrate(`Puse un cartel que dice "${lineas.join(' / ')}".`);
     },
   },
 

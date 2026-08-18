@@ -1,8 +1,10 @@
 import {LayerScheduler} from './scheduler.js';
 import reflexes from './reflexes.js';
 import social from './social.js';
+import {Rencores} from './threat.js';
 
 export {LayerScheduler} from './scheduler.js';
+export {Rencores, enemigoCerca, esEnemigo} from './threat.js';
 
 /**
  * Instala L0 (reflejos) y L1 (social) sobre el bot.
@@ -13,6 +15,10 @@ export {LayerScheduler} from './scheduler.js';
  * Llamar DESPUÉS de `installCore`, porque los reflejos usan el slot.
  */
 export function installLayers(bot, slot, {intervalMs, autoStart = true} = {}) {
+  // Antes que los reflejos: `defenderse` lo consulta en cada tick para saber
+  // si un neutral ya se ganó que le peguen.
+  bot.rencores = new Rencores(bot);
+
   const scheduler = new LayerScheduler(bot, slot, {intervalMs});
 
   scheduler

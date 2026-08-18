@@ -73,10 +73,16 @@ export class ActionSlot {
    * fallo de la acción. Los errores de programación sí se propagan como
    * status 'error' con el mensaje.
    */
-  async run(label, fn, {timeoutMs = -1} = {}) {
+  async run(label, fn, {timeoutMs = -1, reason = StopReason.ORDER} = {}) {
     // La interrupción se pide ANTES de tomar el lock, si no la acción nueva
     // esperaría a que termine sola la vieja y nunca la cortaría.
-    if (this.busy) this.bot.requestInterrupt(StopReason.ORDER);
+    //
+    // `reason` dice QUIÉN pisa. Por defecto una orden, que es lo que era
+    // siempre; los reflejos pasan `REFLEX`, y esa diferencia es la que le
+    // permite a quien fue interrumpido decidir si vuelve a intentarlo: si lo
+    // cortó un zombie tiene sentido retomar la pesca, si lo cortó una orden
+    // nueva de Nila, no.
+    if (this.busy) this.bot.requestInterrupt(reason);
 
     return this._withLock(() => this._execute(label, fn, timeoutMs));
   }
@@ -139,7 +145,13 @@ export class ActionSlot {
     this.bot.clearNarration();
 
     try {
-      return await this._executeReserved(label, fn, timeoutMs);
+      const salida = await this._executeReserved(label, fn, timeoutMs);
+      // Punto único: TODA acción pasa por acá — pasos del objetivo, gestos
+      // directos de Nila y reflejos. Enganchar la bitácora en un solo lugar
+      // es lo que hace que lo que hace el cuerpo solo (matar un zombie) llegue
+      // a Nila sin que nadie se acuerde de anotarlo en cada sitio.
+      this.bot.bitacora?.anotarSalida(salida);
+      return salida;
     } finally {
       this._reserved = false;
       this._label = null;
@@ -212,9 +224,9 @@ export class ActionSlot {
   _interruptedResult(label, reason) {
     if (reason === StopReason.TIMEOUT) {
       this.bot.narrate(`Me pasé de tiempo con ${label} y lo dejé.`);
-      return result(label, 'timeout', this.bot.readNarration());
+      return result(label, 'timeout', this.bot.readNarration(), null, reason);
     }
-    return result(label, 'interrupted', this.bot.readNarration());
+    return result(label, 'interrupted', this.bot.readNarration(), null, reason);
   }
 
   /** Le da al plugin interrumpido el instante que le falta para soltar todo. */
@@ -246,12 +258,14 @@ export class ActionSlot {
   }
 }
 
-function result(label, status, narration = '', error = null) {
+function result(label, status, narration = '', error = null, reason = null) {
   return {
     label,
     status,
     narration,
     error,
+    // Quién la cortó, cuando la cortaron. `null` si terminó sola.
+    reason,
     // Lo único que merece subir a Nila: terminó bien, se pasó de tiempo, o
     // reventó. Que la interrumpan es rutina.
     reportable: status !== 'interrupted',

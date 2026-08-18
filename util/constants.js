@@ -14,7 +14,7 @@ import 'dotenv/config';
 export default {
   // ── Minecraft ──────────────────────────────────────────────────────────
   MINECRAFT_HOST: 'localhost',
-  MINECRAFT_PORT: 54203,
+  MINECRAFT_PORT: 49358,
   BOT_USERNAME: 'Nila',
   OBSERVATION_DISTANCE: 32, // Debe ser múltiplo de 16
 
@@ -68,6 +68,35 @@ export default {
     MIN_GOLPES_MANO: 3,
 
     /**
+     * Con qué pega, de mejor a peor.
+     *
+     * Hay que declararlo porque NINGÚN plugin equipa el arma. `mineflayer-pvp`
+     * llama a `bot.attack()` con lo que haya en la mano y listo, y bloodhound
+     * es un detector — mira quién le pegó a quién, no toca el inventario. El
+     * que sí equipa solo es `collectBlock` con el pico, y de ahí viene la
+     * confusión: eso es la excepción, no la regla.
+     *
+     * Sin esto Nila peleaba a mano limpia con una espada de diamante en el
+     * bolsillo.
+     *
+     * Las hachas van después de las espadas: pegan más fuerte por golpe pero
+     * más lento, y contra mobs la espada rinde mejor.
+     */
+    MELEE_RANKING: [
+      'netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword',
+      'golden_sword', 'wooden_sword',
+      'netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe',
+      'golden_axe', 'wooden_axe',
+    ],
+
+    /** Cómo se sostiene una pelea cuerpo a cuerpo. */
+    PELEA: {
+      POLL_MS: 200,        // cada cuánto se mira si el otro sigue vivo
+      ABANDONO: 14,        // si se aleja más que esto, se lo deja ir
+      TOPE_MS: 20000,      // tope duro por pelea
+    },
+
+    /**
      * Los tres modos con que Nila puede pegarle a alguien.
      *
      * `joke` cuenta GOLPES y los demás cuentan TIEMPO, y no es un descuido:
@@ -101,6 +130,24 @@ export default {
       TRAMO_MIN_MS: 200,   // lo más corto que puede durar una postura
       TRAMO_MAX_MS: 1600,  // lo más largo
     },
+
+    /**
+     * Escribir un cartel.
+     *
+     * `ANCHO` no es un capricho: en un cartel entran unos 15 caracteres por
+     * línea antes de que el texto se recorte solo en pantalla. El protocolo
+     * acepta 45 y mineflayer valida contra ese número, así que si no cortamos
+     * nosotros el paquete sale igual y queda un cartel ilegible.
+     *
+     * `ESPERA_MS` es el margen para que el servidor registre el block entity
+     * del cartel recién puesto. El paquete `update_sign` sólo lo acepta el
+     * servidor para un cartel que ya existe y que estamos editando.
+     */
+    CARTEL: {
+      ANCHO: 15,       // caracteres por línea que de verdad se leen
+      LINEAS: 4,       // las que tiene un cartel, ni una más
+      ESPERA_MS: 400,  // margen para que el servidor lo registre
+    },
   },
 
   CLEAR_CONTEXT_N: 10,        // eventos que se conservan al limpiar el contexto
@@ -123,6 +170,40 @@ export default {
     // está retroalimentando.
     LOOP_WINDOW_MS: 20,
     LOOP_THRESHOLD: 5,
+
+    /**
+     * Bitácora: lo que viene haciendo el cuerpo, para que Nila lo vea.
+     *
+     * Corta a propósito. No es memoria — es "qué estuve haciendo recién".
+     * Pasado el TTL deja de ser lo que está haciendo y pasa a ser historia,
+     * y de la historia se encarga la memoria de Nila.
+     */
+    BITACORA: {
+      MAX: 15,
+      TTL_MS: 300000,   // 5 minutos
+    },
+  },
+
+  /**
+   * Retomar lo que un reflejo cortó.
+   *
+   * Las habilidades directas de Nila (pescar, ir hacia alguien, dar algo) no
+   * pasan por el bucle de objetivos: son un `slot.run` y listo. Si un reflejo
+   * las pisaba, morían ahí — se ponía a pescar, mataba un zombie y se quedaba
+   * parada mirando el agua.
+   *
+   * El bucle de objetivos no necesita nada de esto: ya replanifica solo
+   * cuando lo interrumpen.
+   *
+   * Los tres números son guardas contra el mismo problema — que reflejo →
+   * corta → retoma → reflejo se retroalimente. El slot tiene un detector de
+   * bucles que nos salva, pero es mejor no llegar a él.
+   */
+  REANUDACION: {
+    ESPERA_MS: 1500,      // respiro antes de mirar si ya se puede retomar
+    CHEQUEO_MS: 1000,     // cada cuánto se vuelve a mirar
+    MAX_ESPERA_MS: 60000, // si en un minuto no se pudo, se abandona
+    MAX_INTENTOS: 2,      // cuántas veces se la retoma antes de darla por perdida
   },
 
   /**
@@ -133,7 +214,7 @@ export default {
 
     // L0 — reflejos vitales.
     REFLEX: {
-      HOSTILE_RANGE: 8,       // a partir de acá se defiende
+      HOSTILE_RANGE: 10,       // a partir de acá se defiende
       CREEPER_RANGE: 6,       // a partir de acá se aleja del creeper
       FLEE_RANGE: 12,         // radio en que un hostil la hace huir si está débil
       LOW_HEALTH: 6,          // por debajo huye en vez de pelear
@@ -141,6 +222,57 @@ export default {
       STUCK_MS: 20000,        // sin avanzar "moviéndose" = trabada
       STUCK_MIN_MOVE: 1.5,    // bloques que cuentan como haberse movido
       WATER_SEARCH: 24,       // radio para buscar agua si se quema
+
+      /**
+       * A quién ataca el reflejo de supervivencia.
+       *
+       * ── Por qué lista BLANCA y no lista negra ──
+       *
+       * El criterio viejo era `type === 'mob' || type === 'hostile'`, y en los
+       * datos reales del juego eso incluye al `warden`, al `wither`, al
+       * `ender_dragon` y al `ravager` — o sea, el reflejo iba a mano limpia
+       * contra cosas que la matan sin despeinarse. También incluía al
+       * `allay`, que es inofensivo.
+       *
+       * Con lista blanca, un mob que no esté acá NO dispara el reflejo. Si
+       * mañana sale uno nuevo, o entra un mod, el default es "no te metas",
+       * que es el único default seguro para código que pelea solo.
+       *
+       * `PELEAR` = lo que se mata cuerpo a cuerpo sin que sea un suicidio.
+       * Quedan afuera a propósito:
+       *   - creeper → lo maneja `alejarseDelCreeper`; acercarse es el error.
+       *   - blaze, ghast → ataque a distancia, y perseguirlos es meterse en lava.
+       *   - guardian, elder_guardian → bajo el agua: perseguir = ahogarse.
+       *   - phantom, vex → vuelan; el pathfinder no llega y el pvp gira en falso.
+       *   - warden, wither, ender_dragon, ravager, evoker, illusioner → te matan.
+       *   - wither_skeleton, magma_cube → pegan de vuelta con efecto/fuego.
+       */
+      PELEAR: [
+        'zombie', 'zombie_villager', 'husk', 'drowned',
+        'skeleton', 'stray',
+        'spider', 'cave_spider',
+        'silverfish', 'endermite',
+        'slime',
+        'witch', 'pillager', 'vindicator',
+        'zoglin', 'hoglin',
+      ],
+
+      /**
+       * Neutrales: NO se los ataca salvo que ellos peguen primero.
+       *
+       * El enderman es el caso de manual — mirarlo mal ya es un problema, y
+       * atacarlo sin motivo es empezar una pelea que nadie pidió. Los piglin
+       * son peores: pegarle a uno aggrea a todo el grupo.
+       */
+      SI_ME_PEGAN: [
+        'enderman', 'zombified_piglin', 'piglin', 'piglin_brute',
+        'iron_golem', 'wolf', 'polar_bear', 'bee',
+      ],
+
+      // Cuánto dura el rencor contra un neutral que le pegó. Pasado esto
+      // vuelve a ser neutral: si el enderman se fue y no molestó más, ir a
+      // buscarlo es empezar la pelea de nuevo.
+      RENCOR_MS: 30000,
     },
 
     /**

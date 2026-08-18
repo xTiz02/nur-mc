@@ -39,7 +39,7 @@ export class OpenAILLMClient {
       const res = await this._client.chat.completions.create({
         model: this._model,
         temperature,
-        reasoning_effort: "none",
+        reasoning_effort: "medium",
         max_tokens: maxOutputTokens,
         // Ver `jsonMode` en constants: contra este gateway el parámetro
         // ROMPE la salida en vez de arreglarla, así que por defecto se

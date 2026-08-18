@@ -110,10 +110,79 @@ export function isDroppedItem(entity) {
   return entity?.name === 'item' || entity?.displayName === 'Item';
 }
 
-// Función para verificar si un mob es hostil
+/**
+ * ¿Es algo de lo que conviene alejarse?
+ *
+ * Criterio ANCHO a propósito: lo usa `huirConVidaBaja`, y con dos corazones
+ * de vida da igual si lo que se acerca es un zombie o un ravager. Para
+ * decidir si PELEAR, que es la decisión cara, está `esPeleable`.
+ *
+ * Se excluyen los golems (son de los buenos) y el allay, que es inofensivo y
+ * cae en el balde `mob` sólo por cómo clasifica el juego.
+ */
+/**
+ * Dónde está DE VERDAD una entidad.
+ *
+ * Si va montada en otra, su `position` está vieja y no sirve: el servidor no
+ * manda movimiento para los pasajeros — el cliente los dibuja pegados a su
+ * vehículo — así que mineflayer nunca la actualiza. Queda clavada donde el
+ * bicho apareció.
+ *
+ * El caso concreto es el zombie bebé arriba de un pollo: el zombie se te
+ * viene encima y su `position` dice que está a cien bloques, así que ningún
+ * cálculo de distancia lo ve.
+ *
+ * El `while` es por si alguna vez hay algo montado sobre algo montado, con
+ * tope por las dudas: una referencia circular acá colgaría el tick entero.
+ */
+export function posicionDe(entidad) {
+  let e = entidad;
+  for (let i = 0; e?.vehicle && i < 4; i++) e = e.vehicle;
+  return e?.position || null;
+}
+
+/**
+ * Sobre qué hay que pegar para lastimar a esta entidad.
+ *
+ * Al que va montado no se le puede pegar por el camino normal: el pathfinder
+ * y el pvp trabajan contra `position`, que está vieja, así que persiguen un
+ * fantasma y nunca entran en rango. Se le pega al vehículo — matás al pollo,
+ * el zombie cae al piso, y ahí ya es un zombie común con posición real.
+ */
+export function objetivoDeAtaque(entidad) {
+  let e = entidad;
+  for (let i = 0; e?.vehicle && i < 4; i++) e = e.vehicle;
+  return e || entidad;
+}
+
+const NO_PELIGROSOS = new Set(['iron_golem', 'snow_golem', 'allay']);
+
 export function isHostile(mob) {
   if (!mob || !mob.name) return false;
-  return (mob.type === 'mob' || mob.type === 'hostile') && mob.name !== 'iron_golem' && mob.name !== 'snow_golem';
+  return (mob.type === 'mob' || mob.type === 'hostile') && !NO_PELIGROSOS.has(mob.name);
+}
+
+const PELEAR = new Set(config.LAYERS.REFLEX.PELEAR);
+const SI_ME_PEGAN = new Set(config.LAYERS.REFLEX.SI_ME_PEGAN);
+
+/**
+ * ¿Se le puede ir al humo a esto sin que sea un suicidio?
+ *
+ * Lista blanca: ver el porqué en `LAYERS.REFLEX.PELEAR`. Lo que no está
+ * declarado NO se ataca, y ése es el punto.
+ */
+export function esPeleable(mob) {
+  return !!mob?.name && PELEAR.has(mob.name);
+}
+
+/**
+ * ¿Es neutral? Se lo deja en paz salvo que pegue primero.
+ *
+ * Quién pegó primero no se responde acá — eso es estado que cambia con el
+ * tiempo y vive en el registro de rencores de los reflejos.
+ */
+export function esNeutral(mob) {
+  return !!mob?.name && SI_ME_PEGAN.has(mob.name);
 }
 
 // Bloques que no funcionan con collectBlock, necesitan ser recolectados manualmente
