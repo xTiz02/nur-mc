@@ -14,6 +14,12 @@ export default [
     execute: async (bot, {itemName, quantity}) => {
       const item = requireItem(bot, itemName);
       const cuantos = quantity ?? item.count;
+      const disponibles = bot.inventory.items()
+        .filter(i => i.name.toLowerCase() === item.name.toLowerCase())
+        .reduce((total, i) => total + i.count, 0);
+      if (cuantos > disponibles) {
+        throw new Error(`Sólo tengo ${disponibles} ${item.name}, no ${cuantos}`);
+      }
       await bot.toss(item.type, null, cuantos);
       bot.narrate(`Tiré ${cuantos} de ${itemName} al suelo.`);
     },

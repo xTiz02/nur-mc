@@ -16,7 +16,7 @@ import {isDroppedItem} from '../../util/mcData.js';
  * más. Conviene tenerlo presente al interpretar por qué "no ve" algo.
  */
 
-const BLOQUES_RADIO = 12;
+const BLOQUES_RADIO = 16;
 const ENTIDADES_RADIO = config.OBSERVATION_DISTANCE / 2;   // 16
 const JUGADORES_RADIO = config.OBSERVATION_DISTANCE * 2;   // 64
 
@@ -33,6 +33,7 @@ export function getWorldState(bot) {
     dimension: bot.game?.dimension,
     enLaMano: bot.heldItem?.name || null,
     inventario: inventario(bot),
+    espacioInventario: espacioInventario(bot),
     jugadores: jugadores(bot),
     entidades: entidades(bot),
     bloques: bloquesCerca(bot),
@@ -51,6 +52,13 @@ export function renderWorldState(bot) {
 
   const inv = Object.entries(s.inventario);
   lineas.push(`Inventario (${inv.length}): ${inv.length ? inv.map(([k, v]) => `${v} ${k}`).join(', ') : 'vacío'}`);
+  const espacio = s.espacioInventario;
+  if (espacio) {
+    lineas.push(
+      `Espacio del inventario: ${espacio.ocupados}/${espacio.total} slots ocupados, ` +
+      `${espacio.libres} libres (${espacio.estado})`,
+    );
+  }
 
   lineas.push(`Jugadores cerca: ${s.jugadores.length ? s.jugadores.map(p => `${p.nombre} (a ${p.distancia})`).join(', ') : 'ninguno'}`);
   lineas.push(`Entidades cerca: ${s.entidades.length ? s.entidades.map(e => `${e.nombre} (a ${e.distancia})`).join(', ') : 'ninguna'}`);
@@ -89,6 +97,31 @@ function inventario(bot) {
   return map;
 }
 
+function espacioInventario(bot) {
+  const slots = bot.inventory?.slots || [];
+  const inicio = Number.isInteger(bot.inventory?.inventoryStart)
+    ? bot.inventory.inventoryStart
+    : 9;
+  const fin = Number.isInteger(bot.inventory?.inventoryEnd)
+    ? bot.inventory.inventoryEnd
+    : Math.min(inicio + 36, slots.length);
+  const total = Math.max(0, fin - inicio);
+  const ocupados = slots
+    .slice(inicio, fin)
+    .filter(Boolean)
+    .length;
+  const libres = total - ocupados;
+  const proporcion = total ? ocupados / total : 0;
+
+  let estado = 'con espacio disponible';
+  if (ocupados === 0) estado = 'vacío';
+  else if (proporcion >= 0.9) estado = 'lleno';
+  else if (proporcion >= 0.5) estado = 'semilleno';
+  else if (proporcion <= 0.25) estado = 'con mucho espacio';
+
+  return {ocupados, libres, total, estado};
+}
+
 function jugadores(bot) {
   return Object.values(bot.players || {})
     .filter(p => p.entity && p.username !== bot.username)
@@ -119,7 +152,7 @@ function entidades(bot) {
  * Tipos únicos de bloque alrededor, sin coordenadas.
  *
  * Al modelo no le sirve saber dónde está cada uno de los 400 bloques de
- * tierra: le alcanza con saber que hay `oak_log` cerca. Las acciones ya
+ * tierra: le alcanza con saber que hay `acacia_log` cerca. Las acciones ya
  * encuentran el más cercano cuando hace falta.
  */
 function bloquesCerca(bot) {
@@ -128,11 +161,11 @@ function bloquesCerca(bot) {
   if (!pos) return [];
 
   const ignorar = new Set(['air', 'cave_air', 'void_air']);
-  const paso = 3;   // muestreo: recorrer todo es carísimo y no aporta
-
-  for (let dx = -BLOQUES_RADIO; dx <= BLOQUES_RADIO; dx += paso) {
-    for (let dy = -4; dy <= 4; dy += 2) {
-      for (let dz = -BLOQUES_RADIO; dz <= BLOQUES_RADIO; dz += paso) {
+  // Radio fijo y pequeño. Se revisa cada bloque para no perder troncos
+  // delgados entre muestras; sólo se conserva un Set de nombres.
+  for (let dx = -BLOQUES_RADIO; dx <= BLOQUES_RADIO; dx++) {
+    for (let dy = -8; dy <= 8; dy++) {
+      for (let dz = -BLOQUES_RADIO; dz <= BLOQUES_RADIO; dz++) {
         const b = bot.blockAt(pos.offset(dx, dy, dz));
         if (b?.name && !ignorar.has(b.name)) tipos.add(b.name);
       }

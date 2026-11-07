@@ -51,9 +51,14 @@ export function requirePlayer(bot, name, radius = NEAR) {
 }
 
 export function requireItem(bot, itemName) {
-  const item = bot.inventory.items().find(i => i.name === itemName);
+  const buscado = String(itemName || '').trim().toLowerCase();
+  const item = bot.inventory.items().find(i => i.name.toLowerCase() === buscado);
   if (!item) {
-    throw new Error(`No tengo ${itemName} en el inventario`);
+    const disponibles = bot.inventory.items().map(i => i.name).join(', ');
+    throw new Error(
+      `No tengo ${itemName} en el inventario` +
+      (disponibles ? `. Disponibles: ${disponibles}` : ''),
+    );
   }
   return item;
 }

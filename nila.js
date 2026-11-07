@@ -8,12 +8,14 @@ import onChat from './src/mc/observation/onChat.js';
 import onError from './src/mc/observation/onError.js';
 import onSave from './src/mc/observation/onSave.js';
 import {Vec3} from 'vec3';
+import {Movements} from 'mineflayer-pathfinder';
 //TEST
 import {initBot} from "./util/mcData.js";
 import {installCore} from './src/core/index.js';
 import {installLayers} from './src/layers/index.js';
 // TEMPORAL: pruebas del core. `tryAction` sirve para probar una acción suelta.
 import {runProbe, tryAction} from './src/dev/slot_probe.js';
+import {installChatActionTester} from './src/dev/chat_action_tester.js';
 
 class MinecraftBot {
   constructor(context) {
@@ -44,6 +46,14 @@ class MinecraftBot {
 
       this.bot.once('spawn', () => {
         console.log(' Bot spawneado en el mundo');
+        const movimientos = new Movements(this.bot);
+        // Puede usar saltos normales de parkour, pero no construir torres
+        // verticales de tierra cuando no existe una ruta caminable.
+        movimientos.allow1by1towers = false;
+        movimientos.allowParkour = true;
+        this.bot.pathfinder.setMovements(movimientos);
+        console.log(' Pathfinder: parkour activo, sin torres 1x1');
+        // this.bot.chat('/skin set web classic "https://www.minecraftskins.com/uploads/skins/2026/09/28/halloweeennn-2-24366097.png?v974" Nila')
         if (!this.bot.bloodhound) this.bot.bloodhound = {}
         this.bot.bloodhound.yaw_correlation_enabled = true
         // mineflayerViewer(this.bot, { firstPerson: true,port: 3000 }) // Start the viewing server on port 3000
@@ -80,6 +90,9 @@ class MinecraftBot {
         // Core: interrupción cooperativa + narración + slot único de acción.
         // Va después de los plugins porque el corte duro los referencia.
         this.slot = installCore(this.bot);
+        installChatActionTester(this.bot, this.slot, {
+          users: Object.keys(config.PLAYER_ALIASES || {}),
+        });
 
         // L0 reflejos + L1 micromovimiento social. Va después del core
         // porque los reflejos toman el slot para pisar la acción en curso.

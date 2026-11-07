@@ -1,5 +1,5 @@
 import {isDroppedItem} from '../../../util/mcData.js';
-import {FAR, goTo, goalNear} from './_helpers.js';
+import {FAR,NEAR, goTo, goalNear} from './_helpers.js';
 import {barrerDrops, fuentesDe, picarBloques} from './_skills.js';
 
 /**
@@ -35,7 +35,7 @@ export default [
     description: 'Busca bloques de un tipo cerca, los pica y junta lo que cae. Para madera, piedra y minerales.',
     params: {
       blockType: {type: 'BlockName', description: 'qué picar, por ejemplo oak_log o iron_ore'},
-      count: {type: 'int', domain: [1, 16], default: 1, description: 'cuántos bloques'},
+      count: {type: 'int', domain: [1, 8], default: 1, description: 'cuántos bloques (máximo 8)'},
     },
     timeoutMs: 120000,
     execute: async (bot, {blockType, count}) => {
@@ -63,7 +63,7 @@ export default [
     timeoutMs: 60000,
     execute: async (bot, {itemType}) => {
       if (!itemType) {
-        const juntados = await barrerDrops(bot, {radio: FAR});
+        const juntados = await barrerDrops(bot, {radio: NEAR});
         bot.narrate(juntados > 0
           ? `Junté ${juntados} cosa(s) del suelo.`
           : 'No hay nada tirado por acá.');

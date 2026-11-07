@@ -205,7 +205,7 @@ export class ActionSlot {
         if (this.bot.isInterrupted()) {
           return this._interruptedResult(label, this.bot.interruptReason);
         }
-        return result(label, 'error', this.bot.readNarration(), err.message);
+        return result(label, 'error', this.bot.readNarration(), err.message, null, err.stack);
       }
     })();
 
@@ -258,12 +258,13 @@ export class ActionSlot {
   }
 }
 
-function result(label, status, narration = '', error = null, reason = null) {
+function result(label, status, narration = '', error = null, reason = null, errorStack = null) {
   return {
     label,
     status,
     narration,
     error,
+    errorStack,
     // Quién la cortó, cuando la cortaron. `null` si terminó sola.
     reason,
     // Lo único que merece subir a Nila: terminó bien, se pasó de tiempo, o

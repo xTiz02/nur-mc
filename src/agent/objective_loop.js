@@ -118,10 +118,17 @@ export class ObjectiveLoop {
    * y devuelve el control al objetivo si había uno.
    */
   async order(text) {
+    const userPrompt = buildOrderPrompt({order: text, bot: this.bot});
     const raw = await this.llm.complete({
       systemPrompt: this._systemPrompt,
-      userPrompt: buildOrderPrompt({order: text, bot: this.bot}),
+      userPrompt,
       jsonOutput: true,
+    });
+    this._logLlmExchange({
+      kind: 'orden',
+      systemPrompt: this._systemPrompt,
+      userPrompt,
+      response: raw,
     });
 
     const decision = parseJsonLoose(raw);
@@ -159,15 +166,22 @@ export class ObjectiveLoop {
 
       this._logContexto(pasos);
 
+      const userPrompt = buildStepPrompt({
+        objective: this.objective,
+        bot: this.bot,
+        history: this._history.slice(-A.HISTORY_SIZE),
+        lastResult: this._lastResult,
+      });
       const raw = await this.llm.complete({
         systemPrompt: this._systemPrompt,
-        userPrompt: buildStepPrompt({
-          objective: this.objective,
-          bot: this.bot,
-          history: this._history.slice(-A.HISTORY_SIZE),
-          lastResult: this._lastResult,
-        }),
+        userPrompt,
         jsonOutput: true,
+      });
+      this._logLlmExchange({
+        kind: `paso ${pasos}`,
+        systemPrompt: this._systemPrompt,
+        userPrompt,
+        response: raw,
       });
 
       if (!this._running || gen !== this._gen) break;   // la cancelaron o la reemplazaron mientras pensaba
@@ -277,6 +291,9 @@ export class ObjectiveLoop {
       ? `Falló: ${outcome.error}`
       : (outcome.narration || `${nombre} terminó.`);
 
+    if (outcome.error) {
+      console.error(`[L3] ${nombre} stack de error:\n${outcome.errorStack || '(sin stack disponible)'}`);
+    }
     console.log(`[L3] ${nombre} → ${outcome.status}: ${texto.split('\n')[0]}`);
     return {status: outcome.status, texto, etiqueta, outcome};
   }
@@ -311,6 +328,17 @@ export class ObjectiveLoop {
     } catch (err) {
       console.warn(`[L3] no pude loguear el contexto: ${err.message}`);
     }
+  }
+
+  _logLlmExchange({kind, systemPrompt, userPrompt, response}) {
+    console.log(`[L3] ┌─ LLM ${kind} ─────────────────────────────────────────`);
+    console.log('[L3] system prompt completo:');
+    // console.log(systemPrompt);
+    console.log('[L3] user prompt completo:');
+    console.log(userPrompt);
+    console.log('[L3] respuesta completa:');
+    console.log(response || '(vacía)');
+    console.log('[L3] └─ fin LLM ─────────────────────────────────────────────');
   }
 
   _pausa() {
@@ -348,5 +376,3 @@ function unaLinea(texto, max = 120) {
   const t = String(texto).split('\n').map(l => l.trim()).filter(Boolean).join(' · ');
   return t.length > max ? t.slice(0, max) + '…' : t;
 }
-
-

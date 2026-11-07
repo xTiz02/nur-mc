@@ -51,9 +51,6 @@ const FUENTES = {
   gravel:       ['gravel'],
 };
 
-/** Cualquier tronco sirve donde una receta pide "madera". */
-const CUALQUIER_TRONCO = FUENTES.oak_log;
-
 /** Lo que sale del horno, para no confundir fundir con craftear. */
 const FUNDIDOS = {
   iron_ingot:   'raw_iron',
@@ -107,7 +104,10 @@ export function seLePide(itemName) {
 
 export function fuentesDe(itemName) {
   if (FUENTES[itemName]) return FUENTES[itemName];
-  if (itemName.endsWith('_log')) return CUALQUIER_TRONCO;
+  // Una receta que pide una especie concreta no puede usar otra: Mineflayer
+  // valida el ID exacto de los ingredientes. `oak_log` es la única entrada
+  // genérica y representa deliberadamente cualquier tronco.
+  if (itemName.endsWith('_log')) return [itemName];
   return null;
 }
 
@@ -117,8 +117,13 @@ export function seFunde(itemName) {
 
 export function contar(bot, itemName) {
   return bot.inventory.items()
-    .filter(i => i.name === itemName)
+    .filter(i => esMaterialEquivalente(i.name, itemName))
     .reduce((n, i) => n + i.count, 0);
+}
+
+function esMaterialEquivalente(actual, solicitado) {
+  if (solicitado === 'oak_log') return actual.endsWith('_log');
+  return actual === solicitado;
 }
 
 /** Cualquier variante de tronco que tenga encima. */
@@ -201,19 +206,36 @@ export async function barrerDrops(bot, {radio = 12, max = 12} = {}) {
  * `Ineffective mark-compacts near heap limit`, con el GC ocupando el 99%
  * del tiempo (`average mu = 0.012` en el volcado).
  *
- * Buscando por etapas, la piedra y la tierra — que es lo que más se pide —
- * se resuelven en el primer radio y nunca pagan el barrido grande. Sólo un
- * mineral genuinamente escaso llega a la tercera etapa.
+ * La búsqueda de materiales usa un único radio fijo. Si no alcanza, el
+ * agente recibe el error y decide si explorar o cambiar de plan.
  */
-function buscarPorEtapas(bot, lista, cantidad) {
-  const matching = (b) => b && lista.includes(b.name);
-  let ultimas = [];
-  for (const radio of [NEAR, FAR, FAR * 2]) {
-    ultimas = bot.findBlocks({matching, maxDistance: radio, count: cantidad});
-    if (ultimas.length >= cantidad) return ultimas;
+const SEARCH_HORIZONTAL_RADIUS = NEAR;
+const SEARCH_VERTICAL_RADIUS = 8;
+
+/**
+ * Busca sólo en el entorno inmediato y conserva los objetivos más cercanos.
+ * El radio vertical es menor a propósito: para conseguir material se espera
+ * que el bloque esté a la altura del bot o unos pocos bloques arriba/abajo.
+ */
+export function buscarBloquesCercanos(bot, lista, cantidad = 1) {
+  const encontrados = [];
+  const origen = bot.entity.position.floored();
+  const radio2 = SEARCH_HORIZONTAL_RADIUS * SEARCH_HORIZONTAL_RADIUS;
+  for (let dx = -SEARCH_HORIZONTAL_RADIUS; dx <= SEARCH_HORIZONTAL_RADIUS; dx++) {
+    for (let dy = -SEARCH_VERTICAL_RADIUS; dy <= SEARCH_VERTICAL_RADIUS; dy++) {
+      for (let dz = -SEARCH_HORIZONTAL_RADIUS; dz <= SEARCH_HORIZONTAL_RADIUS; dz++) {
+        if (dx * dx + dz * dz > radio2) continue;
+        const posicion = origen.offset(dx, dy, dz);
+        const bloque = bot.blockAt(posicion);
+        if (bloque && lista.includes(bloque.name)) {
+          const distancia = dx * dx + dy * dy + dz * dz;
+          encontrados.push({posicion, distancia});
+        }
+      }
+    }
   }
-  // Menos de los pedidos, pero algo es algo: se pica lo que haya.
-  return ultimas;
+  encontrados.sort((a, b) => a.distancia - b.distancia);
+  return encontrados.slice(0, cantidad).map(({posicion}) => posicion);
 }
 
 /**
@@ -227,7 +249,9 @@ function buscarPorEtapas(bot, lista, cantidad) {
  */
 export async function picarBloques(bot, nombres, cantidad) {
   const lista = Array.isArray(nombres) ? nombres : [nombres];
-  const posiciones = buscarPorEtapas(bot, lista, cantidad);
+  logHeap('mineBlock: antes de buscar');
+  const posiciones = buscarBloquesCercanos(bot, lista, cantidad);
+  logHeap(`mineBlock: después de buscar (${posiciones.length} objetivos)`);
   if (posiciones.length === 0) {
     throw new Error(`No encontré ningún ${lista[0]} cerca`);
   }
@@ -239,23 +263,45 @@ export async function picarBloques(bot, nombres, cantidad) {
   const muestra = objetivos[0];
   const enMano = bot.heldItem ? bot.heldItem.type : null;
   if (muestra && typeof muestra.canHarvest === 'function' && !muestra.canHarvest(enMano)) {
-    if (!bot.pathfinder?.bestHarvestTool?.(muestra)) {
-      throw new Error(`No tengo herramienta para picar ${muestra.name}`);
+    const herramienta = bot.pathfinder?.bestHarvestTool?.(muestra);
+    // bestHarvestTool devuelve la herramienta más rápida aunque no sea
+    // capaz de cosechar el bloque (por ejemplo, una pala para stone).
+    if (!herramienta || !muestra.canHarvest(herramienta.type)) {
+      throw new Error(`No tengo una herramienta válida para picar ${muestra.name}`);
     }
   }
 
   const antes = inventorySnapshot(bot);
+  let errorDeRecoleccion = null;
   try {
     // `collectBlock` equipa la herramienta correcta solo. Por eso el agente
     // casi nunca necesita una acción aparte para equipar.
     await bot.collectBlock.collect(objetivos, {ignoreNoPath: true});
   } catch (err) {
     if (bot.isInterrupted()) throw err;
-    // Picó de menos, no es un fallo: lo que juntó se mide abajo igual.
+    errorDeRecoleccion = err;
   }
+  logHeap('mineBlock: después de collectBlock');
 
   await barrerDrops(bot);
-  return inventoryDiff(antes, inventorySnapshot(bot));
+  logHeap('mineBlock: después de recoger drops');
+  const ganado = inventoryDiff(antes, inventorySnapshot(bot));
+  if (errorDeRecoleccion && ganado.length === 0) {
+    throw new Error(`No pude recoger ${lista[0]}: ${errorDeRecoleccion.message}`);
+  }
+  return ganado;
+}
+
+function logHeap(label) {
+  const memory = process.memoryUsage();
+  const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
+  console.log(
+    `[L3] [mem] ${label}: ` +
+    `heap=${mb(memory.heapUsed)} MB ` +
+    `heapTotal=${mb(memory.heapTotal)} MB ` +
+    `rss=${mb(memory.rss)} MB ` +
+    `external=${mb(memory.external)} MB`,
+  );
 }
 
 // ── Poner un bloque ──────────────────────────────────────────────────────────
@@ -270,6 +316,29 @@ function huecoUsable(bot, spot) {
   const aqui = bot.blockAt(spot);
   const abajo = bot.blockAt(spot.offset(0, -1, 0));
   return aqui?.name === 'air' && abajo && abajo.boundingBox === 'block';
+}
+
+async function colocarEn(bot, spot, item) {
+  const referencia = bot.blockAt(spot.offset(0, -1, 0));
+  if (!referencia || referencia.boundingBox !== 'block') {
+    throw new Error(`No hay un bloque de apoyo válido para poner ${item.name}`);
+  }
+
+  await bot.equip(item, 'hand');
+  await bot.lookAt(spot, true);
+  try {
+    await bot.placeBlock(referencia, new Vec3(0, 1, 0));
+  } catch (err) {
+    // Algunos servidores pierden el blockUpdate aunque la colocación sí
+    // llegó. Confirmar el destino evita reportar un falso error.
+    await bot.safeWait(250);
+    if (bot.blockAt(spot)?.name !== item.name) throw err;
+  }
+
+  if (bot.blockAt(spot)?.name !== item.name) {
+    throw new Error(`El servidor no confirmó ${item.name} en ${spot}`);
+  }
+  return bot.blockAt(spot);
 }
 
 /**
@@ -290,10 +359,7 @@ export async function ponerBloque(bot, itemName) {
     bot.checkInterrupt();
     const spot = base.offset(dx, dy, dz);
     if (!huecoUsable(bot, spot)) continue;
-    await bot.equip(item, 'hand');
-    await bot.lookAt(spot, true);
-    await bot.placeBlock(bot.blockAt(spot.offset(0, -1, 0)), new Vec3(0, 1, 0));
-    return bot.blockAt(spot);
+    return colocarEn(bot, spot, item);
   }
 
   // No había lugar: se despeja uno. Se pica lo que hay a la altura del bot,
@@ -316,10 +382,7 @@ export async function ponerBloque(bot, itemName) {
     }
     if (!huecoUsable(bot, spot)) continue;
 
-    await bot.equip(item, 'hand');
-    await bot.lookAt(spot, true);
-    await bot.placeBlock(bot.blockAt(spot.offset(0, -1, 0)), new Vec3(0, 1, 0));
-    return bot.blockAt(spot);
+    return colocarEn(bot, spot, item);
   }
 
   throw new Error(`No pude hacer lugar para poner ${itemName}`);
@@ -399,8 +462,12 @@ const MAX_PROFUNDIDAD = 6;
  */
 export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
   bot.checkInterrupt();
+  craftLog(bot, profundidad, `ensureItem ${itemName} x${cantidad} (actual=${contar(bot, itemName)})`);
 
-  if (contar(bot, itemName) >= cantidad) return;
+  if (contar(bot, itemName) >= cantidad) {
+    craftLog(bot, profundidad, `ya disponible ${itemName} x${contar(bot, itemName)}`);
+    return;
+  }
 
   if (profundidad > MAX_PROFUNDIDAD) {
     throw new Error(`La receta de ${itemName} se enreda demasiado, no puedo resolverla sola`);
@@ -410,7 +477,9 @@ export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
   const fuentes = fuentesDe(itemName);
   if (fuentes) {
     const faltan = cantidad - contar(bot, itemName);
+    craftLog(bot, profundidad, `materia prima ${itemName}: faltan=${faltan}, bloques=${fuentes.join(',')}`);
     const ganado = await picarBloques(bot, fuentes, Math.max(faltan, 1));
+    craftLog(bot, profundidad, `materia prima recogida: ${ganado.join(', ') || 'nada'}; inventario=${inventarioTexto(bot)}`);
     if (contar(bot, itemName) < cantidad) {
       throw new Error(
         `Piqué ${ganado.join(', ') || 'nada'} pero sigo sin tener ${cantidad} ${itemName}`,
@@ -437,29 +506,40 @@ export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
   }
 
   // Se prefiere una receta que NO necesite mesa: es más barata de ejecutar.
-  const receta = posibles.find(r => !r.requiresTable) || posibles[0];
+  const recetasSinMesa = posibles.filter(r => !r.requiresTable);
+  const candidatas = recetasSinMesa.length ? recetasSinMesa : posibles;
+  // Las recetas de madera tienen una variante por especie. Elegir siempre
+  // la primera suele seleccionar oak aunque el mundo sólo tenga acacia.
+  let receta = elegirRecetaPorMateriales(bot, candidatas);
+  craftLog(bot, profundidad,
+    `receta ${itemName}: mesa=${receta.requiresTable}, resultado=${receta.result?.count || 1}, ` +
+    `ingredientes=${formatearIngredientes(ingredientesDe(bot, receta))}; inventario=${inventarioTexto(bot)}`);
 
-  // ¿Tengo los materiales? Se pregunta con la bandera puesta para que la
-  // respuesta sea sobre los MATERIALES y no sobre la mesa.
-  //
-  // Hace falta MÁS DE UNA VUELTA porque los ingredientes compiten por la
-  // misma materia prima. Un pico de madera pide 3 tablones y 2 palos; al
-  // resolver los palos se gastan 2 tablones de los 4 que había, y al volver
-  // faltan tablones otra vez. Cada vuelta pide de nuevo lo que falta AHORA,
-  // así que converge; el tope está para no girar si algo no avanza.
-  // Antes de salir a juntar NADA — ni siquiera la mesa —: ¿hay algún
-  // material que no se busca solo?
-  //
-  // El orden importa. Si esto quedaba después de conseguir la mesa, pedir
-  // una caña sin madera fallaba con "No encontré ningún oak_log cerca"
-  // cuando lo que de verdad faltaba era la cuerda. Se avisa por lo que
-  // bloquea, no por lo primero que se tropieza.
-  //
-  // Se revisan TODOS de una y se avisa junto. Fallar de a uno haría que Nila
-  // pidiera lana, la consiguiera, y recién ahí se enterara de que también le
-  // falta cuerda — dos turnos para lo que es una sola conversación.
+  // La mesa es el primer requisito físico. Crear la mesa puede resolver por
+  // sí mismo la cadena tronco -> tablones, antes de preparar el objeto final.
+  const requiereMesa = receta.requiresTable;
+  if (requiereMesa) {
+    const hayCerca = bot.findBlock({
+      matching: b => b?.name === 'crafting_table', maxDistance: NEAR,
+    });
+    if (!hayCerca && contar(bot, 'crafting_table') === 0) {
+      await ensureItem(bot, 'crafting_table', 1, profundidad + 1);
+    }
+  }
+
+  // Se revisan los materiales antes de empezar a minar. Las cantidades se
+  // calculan para todas las tandas, de modo que la madera se prepara una sola
+  // vez y no se vuelve a entrar en el mismo flujo después de cada ingrediente.
   const faltanPedidos = [];
-  for (const ing of ingredientesDe(bot, receta)) {
+  const porReceta = Math.max(1, receta.result?.count || 1);
+  const tandas = Math.ceil(
+    Math.max(0, cantidad - contar(bot, itemName)) / porReceta,
+  );
+  const ingredientes = ingredientesDe(bot, receta)
+    .map(ing => ({...ing, cantidad: ing.cantidad * tandas}));
+  craftLog(bot, profundidad,
+    `plan ${itemName}: tandas=${tandas}, ingredientes totales=${formatearIngredientes(ingredientes)}`);
+  for (const ing of ingredientes) {
     if (!seLePide(ing.nombre)) continue;
     const falta = ing.cantidad - contar(bot, ing.nombre);
     if (falta > 0) faltanPedidos.push(`${falta} de ${ing.nombre}`);
@@ -472,49 +552,96 @@ export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
     );
   }
 
-  // La MESA SE PAGA PRIMERO, antes de contar los materiales del ítem.
-  //
-  // Es un ingrediente más aunque la receta no la liste. Si se dejaba para el
-  // final pasaba esto: para el pico se juntaban 6 tablones, se iba a buscar
-  // la mesa, la mesa costaba 4 tablones, y al volver quedaban 2 de los 3 que
-  // el pico necesitaba → "me faltan materiales" con un árbol al lado.
-  //
-  // Se consigue el ÍTEM, no se pone todavía: ponerla ahora y salir a picar
-  // después la dejaría lejos, y craftear exige tenerla a distancia de brazo.
-  if (receta.requiresTable) {
-    const hayCerca = bot.findBlock({
-      matching: b => b?.name === 'crafting_table', maxDistance: NEAR,
-    });
-    if (!hayCerca && contar(bot, 'crafting_table') === 0) {
-      await ensureItem(bot, 'crafting_table', 1, profundidad + 1);
-    }
-  }
-
-  let vueltas = 0;
-  while (bot.recipesFor(itemId, null, 1, true).length === 0) {
-    if (++vueltas > 4) {
-      throw new Error(`No puedo craftear ${itemName}: me faltan materiales`);
-    }
-    for (const ing of ingredientesDe(bot, receta)) {
-      await ensureItem(bot, ing.nombre, ing.cantidad, profundidad + 1);
-    }
+  // Los palos y otros derivados consumen tablones. Prepararlos antes deja
+  // los tablones directos de la receta final disponibles al final.
+  const ordenDePreparacion = [...ingredientes].sort((a, b) =>
+    Number(a.nombre.endsWith('_planks')) - Number(b.nombre.endsWith('_planks')));
+  for (const ing of ordenDePreparacion) {
+    craftLog(bot, profundidad,
+      `preparando ${ing.nombre}: necesita=${ing.cantidad}, actual=${contar(bot, ing.nombre)}`);
+    await ensureItem(bot, ing.nombre, ing.cantidad, profundidad + 1);
+    craftLog(bot, profundidad,
+      `preparado ${ing.nombre}: actual=${contar(bot, ing.nombre)}; inventario=${inventarioTexto(bot)}`);
     bot.checkInterrupt();
   }
 
-  if (!receta.requiresTable) {
-    await bot.craft(bot.recipesFor(itemId, null, 1, null)[0] || receta, 1, null);
+  const recetaEjecutable = bot.recipesFor(itemId, null, 1, true)[0];
+  craftLog(bot, profundidad,
+    `verificación final ${itemName}: ejecutable=${Boolean(recetaEjecutable)}; ` +
+    `inventario=${inventarioTexto(bot)}`);
+  if (!requiereMesa) {
+    if (!recetaEjecutable) {
+      const faltantes = ingredientesFaltantes(bot, receta);
+      throw new Error(
+        `No puedo craftear ${itemName}: ` +
+        (faltantes.length ? `faltan ${faltantes.join(', ')}` : 'no hay receta ejecutable'),
+      );
+    }
+    try {
+      await bot.craft(recetaEjecutable, tandas, null);
+    } catch (error) {
+      craftLog(bot, profundidad,
+        `ERROR al craftear ${itemName}: ${error.message}; inventario=${inventarioTexto(bot)}`);
+      throw error;
+    }
+    craftLog(bot, profundidad, `crafteado ${itemName} x${tandas}; inventario=${inventarioTexto(bot)}`);
     return;
   }
 
-  // Con todo junto, recién acá se pone la mesa y se craftea sin moverse.
   const {mesa, puesta} = await asegurarMesa(bot, {ensureItem});
-  const conMesa = bot.recipesFor(itemId, null, 1, mesa);
+  craftLog(bot, profundidad, `mesa lista: puesta=${puesta}, bloque=${mesa?.name || 'desconocida'}`);
+  const conMesa = bot.recipesFor(itemId, null, 1, true);
   if (conMesa.length === 0) {
     if (puesta) await levantarMesa(bot, mesa);
-    throw new Error(`No puedo craftear ${itemName}: me faltan materiales`);
+    const faltantes = ingredientesFaltantes(bot, receta);
+    throw new Error(
+      `No puedo craftear ${itemName}: ` +
+      (faltantes.length
+        ? `faltan ${faltantes.join(', ')}`
+        : 'Mineflayer no encontró una receta ejecutable'),
+    );
   }
-  await bot.craft(conMesa[0], 1, mesa);
+  const faltan = Math.max(0, cantidad - contar(bot, itemName));
+  const tandasConMesa = Math.ceil(
+    faltan / Math.max(1, conMesa[0].result?.count || 1),
+  );
+  try {
+    await bot.craft(conMesa[0], tandasConMesa, mesa);
+  } catch (error) {
+    craftLog(bot, profundidad,
+      `ERROR al craftear ${itemName} con mesa: ${error.message}; ` +
+      `inventario=${inventarioTexto(bot)}`);
+    throw error;
+  }
+  craftLog(bot, profundidad, `crafteado ${itemName} x${tandasConMesa}; inventario=${inventarioTexto(bot)}`);
   if (puesta) await levantarMesa(bot, mesa);
+}
+
+function craftLog(bot, profundidad, mensaje) {
+  console.log(`[L3] [craft] ${'  '.repeat(Math.min(profundidad, 8))}${mensaje}`);
+}
+
+function inventarioTexto(bot) {
+  return bot.inventory.items()
+    .map(item => `${item.name}=${item.count}`)
+    .join(', ') || '(vacío)';
+}
+
+function formatearIngredientes(ingredientes) {
+  return ingredientes.map(ing => `${ing.nombre}=${ing.cantidad}`).join(', ') || '(ninguno)';
+}
+
+function ingredientesFaltantes(bot, receta) {
+  return ingredientesDe(bot, receta)
+    .map((ing) => {
+      const disponible = bot.inventory.items()
+        .filter(item => item.name === ing.nombre)
+        .reduce((total, item) => total + item.count, 0);
+      return disponible < ing.cantidad
+        ? `${ing.cantidad - disponible} ${ing.nombre}`
+        : null;
+    })
+    .filter(Boolean);
 }
 
 /** Qué necesita una receta, en nombres de ítem y cantidades. */
@@ -530,6 +657,37 @@ function ingredientesDe(bot, receta) {
     total.set(nombre, (total.get(nombre) || 0) + Math.abs(pieza.count));
   }
   return [...total].map(([nombre, cantidad]) => ({nombre, cantidad}));
+}
+
+function elegirRecetaPorMateriales(bot, recetas) {
+  return recetas
+    .map((receta, indice) => ({
+      receta,
+      indice,
+      disponibles: ingredientesDe(bot, receta)
+        .reduce((total, ing) => total + Math.min(materialDisponible(bot, ing.nombre), ing.cantidad), 0),
+    }))
+    .sort((a, b) => b.disponibles - a.disponibles || a.indice - b.indice)[0].receta;
+}
+
+function materialDisponible(bot, itemName) {
+  const directo = bot.inventory.items()
+    .filter(item => item.name === itemName)
+    .reduce((total, item) => total + item.count, 0);
+  if (itemName.endsWith('_planks')) {
+    const especie = itemName.slice(0, -7);
+    const troncos = bot.inventory.items()
+      .filter(i => i.name === `${especie}_log`)
+      .reduce((total, item) => total + item.count * 4, 0);
+    // Cuando aún no hay troncos en el inventario, usar la especie de madera
+    // que realmente existe cerca evita elegir, por orden de receta, acacia
+    // para luego intentar recogerla aunque el árbol visible sea de roble.
+    const cerca = buscarBloquesCercanos(bot, [`${especie}_log`], 1).length > 0
+      ? 4
+      : 0;
+    return directo + troncos + cerca;
+  }
+  return directo;
 }
 
 function nombreDeId(bot, id) {

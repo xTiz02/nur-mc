@@ -331,11 +331,11 @@ const primitiveActions = {
   mineBlock: {
     name: "mineBlock",
     description: "Mina uno o varios bloques de un tipo específico cercano",
-    params: ["blockType", "count (opcional default: 1, maximo 4)"],
+    params: ["blockType", "count (opcional default: 1, máximo 8)"],
     execute: async (bot, params, cm) => {
       let {blockType, count = 1} = params;
-      if (count > 4) {
-        count = 4;
+      if (count > 8) {
+        count = 8;
       }
       const blockTypeId = getBlockId(blockType);
       if (blockTypeId === null) {

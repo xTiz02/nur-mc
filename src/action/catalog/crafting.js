@@ -37,10 +37,8 @@ export default [
       const antes = contar(bot, itemName);
       bot.narrate(`Me pongo a hacer ${count} ${itemName}.`);
 
-      for (let i = 0; i < count; i++) {
-        bot.checkInterrupt();
-        await ensureItem(bot, itemName, antes + i + 1);
-      }
+      bot.checkInterrupt();
+      await ensureItem(bot, itemName, antes + count);
 
       bot.checkInterrupt();
       const hechos = contar(bot, itemName) - antes;
@@ -123,7 +121,7 @@ export default [
       'Camina un rato hacia una dirección para cambiar de zona. Sirve cuando ' +
       'no encuentra algo cerca: explorar y volver a intentar.',
     params: {
-      blocks: {type: 'int', domain: [16, 200], default: 60, description: 'cuántos bloques alejarse'},
+      blocks: {type: 'int', domain:[8, 40], default: 20, description: 'cuántos bloques alejarse'},
       direction: {
         type: 'string', default: 'cualquiera',
         description: 'norte, sur, este, oeste o "cualquiera"',

@@ -60,12 +60,19 @@ function data() {
 
 export function initBot() {
 
+  // const bot = mineflayer.createBot({
+  //   host: config.MINECRAFT_HOST,
+  //   port: config.MINECRAFT_PORT,
+  //   username: config.BOT_USERNAME,
+  //   auth: 'offline',
+  //   // version: false, // Auto-detect
+  // });
   const bot = mineflayer.createBot({
-    host: config.MINECRAFT_HOST,
-    port: config.MINECRAFT_PORT,
+    host: "xtiz022.aternos.me",
+    port: 35102,
     username: config.BOT_USERNAME,
     auth: 'offline',
-    // version: false, // Auto-detect
+    version: "1.20.4"
   });
 
   bot.loadPlugin(pvp);

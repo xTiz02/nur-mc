@@ -1,4 +1,5 @@
-import {FAR, findPlayer, goTo, goalNear, goals, nearbyPlayers, requirePlayer} from './_helpers.js';
+import {buscarBloquesCercanos} from './_skills.js';
+import {FAR,NEAR, findPlayer, goTo, goalNear, goals, nearbyPlayers, requirePlayer} from './_helpers.js';
 
 export default [
   {
@@ -10,7 +11,7 @@ export default [
     },
     timeoutMs: 60000,
     execute: async (bot, {playerName, distance}) => {
-      const entity = requirePlayer(bot, playerName, FAR);
+      const entity = requirePlayer(bot, playerName, NEAR);
       // El nombre que resolvió puede no ser el que pidieron: Nila dice
       // "Piero02" y en el servidor es "Piero". Se narra el del juego.
       const quien = findPlayer(bot, playerName).name;
@@ -23,23 +24,18 @@ export default [
 
   {
     name: 'goToBlock',
-    description: 'Camina hasta el bloque más cercano del tipo indicado.',
+    description: 'Camina hasta el bloque más cercano del tipo indicado dentro del radio local fijo.',
     params: {
       blockType: {type: 'BlockName', description: 'qué bloque buscar'},
-      // Tope 64 y no más. `findBlocks` de mineflayer clona un Vec3 por CADA
-      // bloque que matchea antes de ordenarlos y quedarse con uno; pedir
-      // `stone` con radio 128 son millones de objetos en una sola llamada.
-      // Ver `buscarPorEtapas` en _skills.js: eso ya reventó el proceso una vez.
-      range: {type: 'int', domain: [8, 64], default: 32, description: 'radio de búsqueda'},
     },
     timeoutMs: 60000,
-    execute: async (bot, {blockType, range}) => {
-      const block = bot.findBlock({matching: b => b.name === blockType, maxDistance: range});
-      if (!block) {
-        throw new Error(`No hay ningún ${blockType} en ${range} bloques a la redonda`);
+    execute: async (bot, {blockType}) => {
+      const [position] = buscarBloquesCercanos(bot, [blockType], 1);
+      if (!position) {
+        throw new Error(`No hay ningún ${blockType} en ${NEAR} bloques a la redonda`);
       }
       bot.narrate(`Voy hacia un ${blockType}.`);
-      await goTo(bot, goalNear(block.position));
+      await goTo(bot, goalNear(position));
       bot.narrate(`Llegué al ${blockType}.`);
     },
   },
@@ -54,7 +50,7 @@ export default [
     // Sin timeout: es una acción continua. Termina cuando la interrumpen.
     timeoutMs: -1,
     execute: async (bot, {playerName, distance}) => {
-      const entity = requirePlayer(bot, playerName, FAR);
+      const entity = requirePlayer(bot, playerName, NEAR);
       const quien = findPlayer(bot, playerName).name;
       bot.narrate(`Sigo a ${quien}.`);
 
