@@ -179,8 +179,8 @@ export default {
      * y de la historia se encarga la memoria de Nila.
      */
     BITACORA: {
-      MAX: 15,
-      TTL_MS: 300000,   // 5 minutos
+      MAX: 25,
+      TTL_MS: 900000,   // 15 minutos
     },
   },
 
@@ -303,9 +303,9 @@ export default {
    */
   AGENT: {
     DECISION_INTERVAL_MS: 4000,   // pausa entre decisiones (la latencia acá no es crítica)
-    MAX_STEPS: 40,                // tope de pasos por objetivo
+    MAX_STEPS: 15,                // tope de pasos por objetivo (evita bucles infinitos)
     MAX_NO_ACTION: 3,             // respuestas seguidas sin acción → se apaga solo
-    MAX_ERRORS: 5,                // fallos seguidos → abandona el objetivo
+    MAX_ERRORS: 3,                // fallos seguidos → abandona el objetivo e informa a Nila
     HISTORY_SIZE: 8,              // pasos recientes que se le muestran al modelo
   },
 

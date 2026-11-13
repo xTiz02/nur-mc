@@ -95,10 +95,17 @@ export class NilaBridge {
     });
 
     this.socket.on('mc:stop', async () => {
-      console.log('[nila→mc] parar todo');
+      console.log('[nila→mc] parar todo (mc_force_stop)');
       this.olvidarPendiente();
       await this.loop.clearObjective();
       await this.slot.stop();
+      try {
+        this.bot.clearControlStates?.();
+        this.bot.pathfinder?.stop?.();
+        this.bot.pathfinder?.setGoal?.(null);
+      } catch (err) {
+        console.warn(`[mc:stop] error deteniendo movimiento: ${err.message}`);
+      }
     });
 
     // ── Gestos directos de Nila ──────────────────────────────────────────

@@ -3,8 +3,8 @@
   "description": "Bot de Minecraft controlado por Gemini AI",
   "main": "src/index.js",
   "scripts": {
-    "start": "node index.js",
-    "dev": "nodemon index.js"
+    "start": "node --max-old-space-size=2536 index.js",
+    "dev": "nodemon --exec \"node --max-old-space-size=1536\" index.js"
   },
   "dependencies": {
     "@google/genai": "^1.30.0",

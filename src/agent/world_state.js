@@ -161,12 +161,16 @@ function bloquesCerca(bot) {
   if (!pos) return [];
 
   const ignorar = new Set(['air', 'cave_air', 'void_air']);
-  // Radio fijo y pequeño. Se revisa cada bloque para no perder troncos
-  // delgados entre muestras; sólo se conserva un Set de nombres.
+  const cursor = pos.floored();
+  const ox = cursor.x, oy = cursor.y, oz = cursor.z;
+  // Radio fijo y pequeño. Se reutiliza el cursor para no crear 18.000 objetos Vec3 por consulta.
   for (let dx = -BLOQUES_RADIO; dx <= BLOQUES_RADIO; dx++) {
     for (let dy = -8; dy <= 8; dy++) {
       for (let dz = -BLOQUES_RADIO; dz <= BLOQUES_RADIO; dz++) {
-        const b = bot.blockAt(pos.offset(dx, dy, dz));
+        cursor.x = ox + dx;
+        cursor.y = oy + dy;
+        cursor.z = oz + dz;
+        const b = bot.blockAt(cursor);
         if (b?.name && !ignorar.has(b.name)) tipos.add(b.name);
       }
     }

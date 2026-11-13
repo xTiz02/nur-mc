@@ -25,6 +25,9 @@ export function injectNarration(bot) {
   bot.narrate = (message) => {
     if (!message) return;
     bot.narration.push(String(message));
+    if (bot.narration.length > 50) {
+      bot.narration.shift();
+    }
   };
 
   bot.clearNarration = () => {

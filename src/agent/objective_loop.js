@@ -29,6 +29,7 @@ export class ObjectiveLoop {
     this.objective = null;
     this._running = false;
     this._history = [];
+    this._recentObjectives = [];
     this._lastResult = null;
     this._systemPrompt = buildSystemPrompt();
     // Generación del bucle. Sin esto, al reemplazar un objetivo el bucle
@@ -48,6 +49,13 @@ export class ObjectiveLoop {
       objetivo: this.objective,
       activo: this._running,
       pasos: this._history.map(h => ({accion: h.accion, resultado: h.resultado})),
+      recientes: this._recentObjectives.map(o => ({
+        objetivo: o.objetivo,
+        estado: o.estado,
+        mensaje: o.mensaje,
+        pasos: o.pasosCount,
+        hace: Math.round((Date.now() - o.timestamp) / 1000),
+      })),
     };
   }
 
@@ -86,6 +94,7 @@ export class ObjectiveLoop {
       // que avisarle sería contarle algo que acaba de hacer ella, y ese eco
       // le genera otro turno.
       console.log(`[L3] reemplazo: "${this.objective}" → "${nuevo}"`);
+      this._recordRecent(this.objective, 'reemplazado', `Reemplazado por "${nuevo}".`);
       await this.clearObjective({silent: true});
     }
 
@@ -106,6 +115,9 @@ export class ObjectiveLoop {
     if (!this._running && !this.objective) return;
     this._running = false;
     const anterior = this.objective;
+    if (anterior) {
+      this._recordRecent(anterior, 'cancelado', `Cancelado antes de terminar.`);
+    }
     this.objective = null;
     await this.slot.stop();
     if (!silent && anterior) {
@@ -215,6 +227,22 @@ export class ObjectiveLoop {
         break;
       }
 
+      // Validación preventiva: El agente de Minecraft NO tiene permitido usar chat ni whisper.
+      if (decision.accion?.nombre === 'chat' || decision.accion?.nombre === 'whisper') {
+        console.warn(`[L3] Acción prohibida "${decision.accion.nombre}": el actuador motriz no puede hablar ni chatear.`);
+        this._report('objetivo_imposible',
+          `El agente de Minecraft no puede hablar ni hacerse pasar por Nila. Como faltan materiales o asistencia para "${this.objective}", se termina el objetivo para que Nila lo decida.`);
+        break;
+      }
+
+      // Bloquear esperas pasivas (ej: "esperando a que Piero me dé madera")
+      if (/esperando|esperar|a que .* me (de|dé)|a que me pasen/i.test(decision.razonamiento || '')) {
+        console.warn(`[L3] Espera pasiva bloqueada: "${decision.razonamiento}"`);
+        this._report('objetivo_imposible',
+          decision.motivo || `No se puede avanzar con "${this.objective}" sin los materiales necesarios. Se cancela el objetivo para que Nila decida.`);
+        break;
+      }
+
       if (!decision.accion?.nombre) {
         if (++sinAccion >= A.MAX_NO_ACTION) {
           this._report('objetivo_abandonado',
@@ -226,6 +254,17 @@ export class ObjectiveLoop {
       }
       sinAccion = 0;
 
+      // Validación preventiva: Si el LLM intenta 'explore' pero venimos de fallar
+      // porque un jugador no está o falta un material, bloquear 'explore' y forzar abandono.
+      if (decision.accion?.nombre === 'explore') {
+        const faltaAlgo = /no veo a|demasiado lejos|no est[aá] cerca|no encontr[eé] ning[uú]n|no hay ning[uú]n/i.test(this._lastResult || '');
+        if (faltaAlgo) {
+          this._report('objetivo_imposible',
+            this._lastResult || `No puedo encontrar los recursos necesarios para "${this.objective}". Abandono para no moverme a ciegas y que Nila decida.`);
+          break;
+        }
+      }
+
       const salida = await this._runAction(decision.accion);
       this._lastResult = salida.texto;
       this._history.push({accion: salida.etiqueta, resultado: salida.texto});
@@ -235,6 +274,20 @@ export class ObjectiveLoop {
       if (salida.status === 'interrupted') {
         await this._pausa();
         continue;
+      }
+
+      // Si una acción orientada a un jugador falla porque no está cargado o está demasiado lejos,
+      // no tiene sentido vagar o reintentar en bucle: se informa de inmediato a Nila.
+      if (salida.status !== 'ok' && /no veo a .* por ac[aá]|est[aá] demasiado lejos/i.test(salida.texto)) {
+        this._report('objetivo_imposible', salida.texto);
+        break;
+      }
+
+      // Si una acción falla porque no encontró el bloque/material en el radio local,
+      // se frena inmediatamente y se notifica a Nila sin forzar al avatar a explorar a ciegas.
+      if (salida.status !== 'ok' && /no encontr[eé] ning[uú]n .* cerca|no hay ning[uú]n .* en/i.test(salida.texto)) {
+        this._report('objetivo_imposible', salida.texto);
+        break;
       }
 
       errores = salida.status === 'ok' ? 0 : errores + 1;
@@ -348,12 +401,34 @@ export class ObjectiveLoop {
   /** Lo único que sube a Nila: hitos, no cada paso. */
   _report(tipo, mensaje) {
     console.log(`[L3→Nila] ${tipo}: ${mensaje}`);
+    if (this.objective) {
+      this._recordRecent(this.objective, tipo, mensaje);
+    }
     if (this._onReport) {
       try {
         this._onReport({tipo, mensaje, objetivo: this.objective});
       } catch (err) {
         console.warn(`[L3] el reporte falló: ${err.message}`);
       }
+    }
+  }
+
+  _recordRecent(objetivo, estado, mensaje) {
+    const obj = String(objetivo || '').trim();
+    if (!obj) return;
+    const primer = this._recentObjectives[0];
+    if (primer && primer.objetivo === obj && primer.estado === estado) {
+      return;
+    }
+    this._recentObjectives.unshift({
+      objetivo: obj,
+      estado: estado || 'finalizado',
+      mensaje: mensaje || '',
+      pasosCount: this._history.length,
+      timestamp: Date.now(),
+    });
+    if (this._recentObjectives.length > 5) {
+      this._recentObjectives.pop();
     }
   }
 }

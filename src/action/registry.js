@@ -120,10 +120,11 @@ export class ActionRegistry {
    * La documentación que ve el LLM, generada desde las mismas estructuras que
    * usa el validador.
    */
-  docs({only = null} = {}) {
+  docs({only = null, exclude = null} = {}) {
     const lines = [];
     for (const action of this.all()) {
       if (only && !only.includes(action.name)) continue;
+      if (exclude && exclude.includes(action.name)) continue;
 
       const params = Object.entries(action.params);
       const firma = params.length

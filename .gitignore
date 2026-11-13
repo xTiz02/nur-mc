@@ -15,7 +15,7 @@ coverage/
 *.swp
 *.class
 *.exe
-*.dll
+*.dllf
 *.so
 *.dylib
 *.pyc

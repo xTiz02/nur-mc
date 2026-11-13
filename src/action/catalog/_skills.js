@@ -221,15 +221,18 @@ export function buscarBloquesCercanos(bot, lista, cantidad = 1) {
   const encontrados = [];
   const origen = bot.entity.position.floored();
   const radio2 = SEARCH_HORIZONTAL_RADIUS * SEARCH_HORIZONTAL_RADIUS;
+  const cursor = origen.clone();
   for (let dx = -SEARCH_HORIZONTAL_RADIUS; dx <= SEARCH_HORIZONTAL_RADIUS; dx++) {
     for (let dy = -SEARCH_VERTICAL_RADIUS; dy <= SEARCH_VERTICAL_RADIUS; dy++) {
       for (let dz = -SEARCH_HORIZONTAL_RADIUS; dz <= SEARCH_HORIZONTAL_RADIUS; dz++) {
         if (dx * dx + dz * dz > radio2) continue;
-        const posicion = origen.offset(dx, dy, dz);
-        const bloque = bot.blockAt(posicion);
+        cursor.x = origen.x + dx;
+        cursor.y = origen.y + dy;
+        cursor.z = origen.z + dz;
+        const bloque = bot.blockAt(cursor);
         if (bloque && lista.includes(bloque.name)) {
           const distancia = dx * dx + dy * dy + dz * dz;
-          encontrados.push({posicion, distancia});
+          encontrados.push({posicion: cursor.clone(), distancia});
         }
       }
     }

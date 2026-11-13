@@ -40,6 +40,7 @@ async function main() {
         tipo: r.tipo,
         mensaje: r.mensaje,
         objetivo: r.objetivo || '',
+        decision: r.tipo === 'objetivo_imposible' || r.tipo === 'objetivo_trabado' || r.tipo === 'objetivo_abandonado',
       }),
     });
 
@@ -60,8 +61,22 @@ async function main() {
     console.log('\n Sistema listo.');
     console.log(' Reflejos y micromovimiento andando; esperando a Nila para objetivos.\n');
 
+    // Monitor preventivo de memoria en segundo plano
+    const memInterval = setInterval(() => {
+      const usage = process.memoryUsage();
+      const heapMb = Math.round(usage.heapUsed / 1024 / 1024);
+      if (heapMb > 800) {
+        console.warn(`[mem] Heap elevado (${heapMb} MB).`);
+        if (global.gc) {
+          try { global.gc(); } catch {}
+        }
+      }
+    }, 60000);
+    memInterval.unref();
+
     process.on('SIGINT', async () => {
       console.log('\n\n Cerrando...');
+      clearInterval(memInterval);
       filtro.stop();
       loop.stop();
       bot.layers?.stop();

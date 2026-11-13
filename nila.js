@@ -1,12 +1,5 @@
 import config from './util/constants.js';
-import {inject as injectObservations} from './src/mc/observation/inject.js';
 import {inject as injectPatches} from './util/bot-patches.js';
-import Inventory from './src/mc/observation/inventory.js';
-import {BlockRecords, Voxels} from './src/mc/observation/voxels.js';
-import Chests from './src/mc/observation/chests.js';
-import onChat from './src/mc/observation/onChat.js';
-import onError from './src/mc/observation/onError.js';
-import onSave from './src/mc/observation/onSave.js';
 import {Vec3} from 'vec3';
 import {Movements} from 'mineflayer-pathfinder';
 //TEST
@@ -52,37 +45,18 @@ class MinecraftBot {
         movimientos.allow1by1towers = false;
         movimientos.allowParkour = true;
         this.bot.pathfinder.setMovements(movimientos);
-        console.log(' Pathfinder: parkour activo, sin torres 1x1');
-        // this.bot.chat('/skin set web classic "https://www.minecraftskins.com/uploads/skins/2026/09/28/halloweeennn-2-24366097.png?v974" Nila')
+        // Evitar búsquedas ilimitadas en grafos A* que consumen gigabytes de memoria
+        this.bot.pathfinder.thinkTimeout = 4000;
+        this.bot.pathfinder.searchRadius = 48;
+        if (this.bot.collectBlock?.movements) {
+          this.bot.collectBlock.movements.allow1by1towers = false;
+          this.bot.collectBlock.movements.allowParkour = true;
+        }
+        console.log(' Pathfinder: parkour activo, sin torres 1x1, radio max=48');
         if (!this.bot.bloodhound) this.bot.bloodhound = {}
         this.bot.bloodhound.yaw_correlation_enabled = true
-        // mineflayerViewer(this.bot, { firstPerson: true,port: 3000 }) // Start the viewing server on port 3000
-        // const path = [this.bot.entity.position.clone()]
-        //   this.bot.on('move', () => {
-        //     if (path[path.length - 1].distanceTo(this.bot.entity.position) > 1) {
-        //       path.push(this.bot.entity.position.clone())
-        //       this.bot.viewer.drawLine('path', path)
-        //     }
-        //   })
         this.bot.armorManager.equipAll()
         this.bot.autoEat.enableAuto()
-
-
-        // const movements = new Movements(this.bot);
-        // this.bot.pathfinder.setMovements(movements);
-        // this.bot.collectBlock.findFromVein();
-        // Inyectar sistema de observaciones
-        const observationsList = [
-          Inventory,
-          Voxels,
-          BlockRecords,
-          Chests,
-          onChat,
-          onError,
-          onSave
-        ];
-
-        injectObservations(this.bot, observationsList);
 
         // Inyectar parches
         injectPatches(this.bot);
