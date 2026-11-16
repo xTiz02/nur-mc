@@ -42,7 +42,7 @@ export const WOOL_COLORS = [
   'red',
   'black'
 ]
-let mc_version = '1.20';
+let mc_version = '1.20.4';
 let mcdata = null;
 
 /**
@@ -115,6 +115,27 @@ export function isHuntable(mob) {
  */
 export function isDroppedItem(entity) {
   return entity?.name === 'item' || entity?.displayName === 'Item';
+}
+
+/**
+ * Lee nombre y cantidad del stack contenido en una entidad `item` sin lanzar.
+ * El `name` de la entidad siempre es `'item'`; el objeto real vive en `getDroppedItem()`.
+ */
+export function droppedItemInfo(entity) {
+  try {
+    const stack = entity?.getDroppedItem?.();
+    if (!stack?.name) return null;
+    return {
+      name: stack.name,
+      count: typeof stack.count === 'number' && stack.count > 0 ? stack.count : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function nombreDelDrop(entity) {
+  return droppedItemInfo(entity)?.name || null;
 }
 
 /**

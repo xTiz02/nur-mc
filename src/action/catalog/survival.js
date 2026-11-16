@@ -1,18 +1,17 @@
 import {Vec3} from 'vec3';
-import {FAR, NEAR, goTo, goalNear, requireItem} from './_helpers.js';
+import {FAR, NEAR, formatCoords, goTo, goalNear, requireItem} from './_helpers.js';
 import {ponerBloque} from './_skills.js';
 
 export default [
   {
     name: 'placeBlock',
-    description: 'Pone un bloque del inventario en el suelo al lado suyo. Si no hay lugar, lo hace.',
+    description: 'Pone un bloque o barco del inventario en el suelo o agua al lado suyo. Si no hay lugar, lo hace.',
     params: {
       blockType: {type: 'ItemName', description: 'qué bloque poner'},
     },
     timeoutMs: 60000,
     execute: async (bot, {blockType}) => {
       await ponerBloque(bot, blockType);
-      bot.narrate(`Puse un ${blockType}.`);
     },
   },
 
@@ -36,7 +35,6 @@ export default [
           throw new Error('No hay ninguna cama cerca y no tengo una encima');
         }
         const puesta = await ponerBloque(bot, enBolsillo.name);
-        bot.narrate('Puse mi cama.');
         cama = bot.blockAt(puesta.position);
       }
 
@@ -47,7 +45,7 @@ export default [
         // Releída del mundo: si la acabo de poner, el objeto de antes puede
         // ser anterior a que el servidor confirmara la colocación.
         await bot.sleep(bot.blockAt(cama.position));
-        bot.narrate('Me fui a dormir.');
+        bot.narrate(`Me acosté a dormir en la cama ${formatCoords(cama.position)}.`);
       } catch (err) {
         // Los motivos de mineflayer son útiles tal cual: "it's not night",
         // "there are monsters nearby". Se pasan como están.
@@ -104,7 +102,7 @@ export default [
         await goTo(bot, goalNear(tierra.position, 2));
         await bot.equip(hoe, 'hand');
         await bot.activateBlock(tierra);
-        bot.narrate('Aré la tierra.');
+        bot.narrate(`Aré tierra en ${formatCoords(tierra.position)}.`);
 
         farmland = bot.blockAt(tierra.position);
       } else {
@@ -114,7 +112,7 @@ export default [
       bot.checkInterrupt();
       await bot.equip(seed, 'hand');
       await bot.placeBlock(farmland, new Vec3(0, 1, 0));
-      bot.narrate(`Planté ${seedName}.`);
+      bot.narrate(`Planté ${seedName} en ${formatCoords(farmland.position)}.`);
     },
   },
 
@@ -158,8 +156,8 @@ export default [
 
       bot.checkInterrupt();
       bot.narrate(pescados > 0
-        ? `Pesqué ${pescados} vez(ces).`
-        : 'Estuve pescando pero no saqué nada.');
+        ? `Pesqué ${pescados} vez(ces) en ${formatCoords(agua.position)}.`
+        : `Estuve pescando en ${formatCoords(agua.position)} pero no saqué nada.`);
     },
   },
 ];

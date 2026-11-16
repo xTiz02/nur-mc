@@ -129,8 +129,12 @@ export function injectInterrupt(bot) {
  */
 function hardStop(bot) {
   const stops = [
-    ['pathfinder', () => bot.pathfinder?.setGoal(null)],
+    // `stop()` debe ir antes que `setGoal(null)`: `stop()` solo marca `stopPathing = true`,
+    // y si `path` ya se vació antes, `monitorMovement()` nunca lo resetea; llamar a `setGoal(null)`
+    // después dispara `resetPath()`, que consume `stopPathing = true` y lo devuelve a `false`
+    // para que el siguiente `setGoal(...)` no quede borrado a `null`.
     ['pathfinder.stop', () => bot.pathfinder?.stop?.()],
+    ['pathfinder', () => bot.pathfinder?.setGoal(null)],
     ['dig', () => bot.stopDigging?.()],
     ['pvp', () => bot.pvp?.stop?.()],
     ['collectBlock', () => bot.collectBlock?.cancelTask?.()],

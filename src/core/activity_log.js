@@ -31,7 +31,8 @@ export class Bitacora {
   constructor({max = B.MAX, ttlMs = B.TTL_MS} = {}) {
     this._max = max;
     this._ttlMs = ttlMs;
-    this._entradas = [];   // {t, texto, veces}
+    this._seq = 0;
+    this._entradas = [];   // {seq, t, texto, veces}
   }
 
   /**
@@ -59,7 +60,10 @@ export class Bitacora {
     const limpio = String(texto || '').trim();
     if (!limpio) return;
 
-    // Repetido → se agrupa, y se lo mueve al final con la fecha nueva.
+    const seq = ++this._seq;
+    const ahora = Date.now();
+
+    // Repetido → se agrupa, y se lo mueve al final con la fecha y seq nuevos.
     //
     // Ojo con "repetido": NO alcanza con mirar la última entrada. Una pelea
     // narra dos líneas alternadas ("me defiendo del zombie" / "maté al
@@ -73,12 +77,13 @@ export class Bitacora {
     if (previa !== -1) {
       const [entrada] = this._entradas.splice(previa, 1);
       entrada.veces++;
-      entrada.t = Date.now();
+      entrada.t = ahora;
+      entrada.seq = seq;
       this._entradas.push(entrada);
       return;
     }
 
-    this._entradas.push({t: Date.now(), texto: limpio, veces: 1});
+    this._entradas.push({seq, t: ahora, texto: limpio, veces: 1});
     if (this._entradas.length > this._max) this._entradas.shift();
   }
 
@@ -89,10 +94,13 @@ export class Bitacora {
    * está haciendo, es historia, y para eso Nila tiene su propia memoria.
    */
   reciente() {
-    const corte = Date.now() - this._ttlMs;
+    const ahora = Date.now();
+    const corte = ahora - this._ttlMs;
     this._entradas = this._entradas.filter(e => e.t >= corte);
     return this._entradas.map(e => ({
-      hace: Math.round((Date.now() - e.t) / 1000),
+      seq: e.seq,
+      t: e.t,
+      hace: Math.round((ahora - e.t) / 1000),
       texto: e.veces > 1 ? `${e.texto} (x${e.veces})` : e.texto,
     }));
   }

@@ -1,7 +1,8 @@
 import {Vec3} from 'vec3';
-import {getItemId} from '../../../util/mcData.js';
-import {isDroppedItem} from '../../../util/mcData.js';
-import {FAR, NEAR, goTo, goalNear} from './_helpers.js';
+import {installToolSafetyPatch} from '../../../util/bot-patches.js';
+import {getItemId, isDroppedItem} from '../../../util/mcData.js';
+import {isBoatEntity, isBoatItemName} from '../../../util/vehicle.js';
+import {DROPS_RADIO, FAR, NEAR, formatCoords, goTo, goalNear} from './_helpers.js';
 
 /**
  * Habilidades compuestas: los pasos que en Minecraft SIEMPRE van juntos.
@@ -161,7 +162,7 @@ export function inventoryDiff(antes, despues) {
  * menudo con el nombre equivocado, porque pedía `iron_ore` cuando lo que cae
  * es `raw_iron`.
  */
-export async function barrerDrops(bot, {radio = 12, max = 12} = {}) {
+export async function barrerDrops(bot, {radio = DROPS_RADIO, max = 12} = {}) {
   const drops = Object.values(bot.entities).filter(e =>
     isDroppedItem(e) &&
     e.position &&
@@ -242,6 +243,39 @@ export function buscarBloquesCercanos(bot, lista, cantidad = 1) {
 }
 
 /**
+ * Comprueba si el bot tiene al menos una forma válida de cosechar `bloque`
+ * (en la mano, en el inventario, o a mano limpia si tiene hueco libre).
+ */
+function tieneHerramientaValida(bot, bloque) {
+  if (!bloque || typeof bloque.canHarvest !== 'function') return true;
+  const enMano = bot.heldItem ? bot.heldItem.type : null;
+  if (bloque.canHarvest(enMano)) return true;
+
+  const items = bot.inventory?.items?.() || [];
+  if (items.some(item => bloque.canHarvest(item.type))) return true;
+
+  // Sin espacio libre, mineflayer-tool no desequipará la mano para picar sin ítem.
+  const libres = bot.inventory?.emptySlotCount?.() ?? 0;
+  return libres >= 1 && Boolean(bloque.canHarvest(null));
+}
+
+function extraerPosicionMasCercana(bot, pendientes) {
+  const origen = bot.entity?.position;
+  if (!origen || pendientes.length <= 1) return pendientes.shift();
+
+  let mejorIdx = 0;
+  let mejorDist = origen.distanceSquared(pendientes[0]);
+  for (let i = 1; i < pendientes.length; i++) {
+    const d = origen.distanceSquared(pendientes[i]);
+    if (d < mejorDist) {
+      mejorDist = d;
+      mejorIdx = i;
+    }
+  }
+  return pendientes.splice(mejorIdx, 1)[0];
+}
+
+/**
  * Encuentra bloques de un tipo, va, los pica y junta lo que cae.
  *
  * Es la unidad real de "conseguir material": buscar, caminar, picar y
@@ -251,6 +285,8 @@ export function buscarBloquesCercanos(bot, lista, cantidad = 1) {
  * casos que importan.
  */
 export async function picarBloques(bot, nombres, cantidad) {
+  installToolSafetyPatch(bot);
+
   const lista = Array.isArray(nombres) ? nombres : [nombres];
   logHeap('mineBlock: antes de buscar');
   const posiciones = buscarBloquesCercanos(bot, lista, cantidad);
@@ -259,38 +295,94 @@ export async function picarBloques(bot, nombres, cantidad) {
     throw new Error(`No encontré ningún ${lista[0]} cerca`);
   }
 
-  const objetivos = posiciones.map(p => bot.blockAt(p)).filter(Boolean);
-
-  // Sin la herramienta correcta picaría para siempre sin resultado. Avisarlo
+  // Sin la herramienta correcta picaría sin drop o dispararía `NoItem`. Avisarlo
   // es accionable: puede craftear el pico que le falta.
-  const muestra = objetivos[0];
-  const enMano = bot.heldItem ? bot.heldItem.type : null;
-  if (muestra && typeof muestra.canHarvest === 'function' && !muestra.canHarvest(enMano)) {
-    const herramienta = bot.pathfinder?.bestHarvestTool?.(muestra);
-    // bestHarvestTool devuelve la herramienta más rápida aunque no sea
-    // capaz de cosechar el bloque (por ejemplo, una pala para stone).
-    if (!herramienta || !muestra.canHarvest(herramienta.type)) {
-      throw new Error(`No tengo una herramienta válida para picar ${muestra.name}`);
-    }
+  const muestra = bot.blockAt(posiciones[0]);
+  if (muestra && !tieneHerramientaValida(bot, muestra)) {
+    throw new Error(`No tengo una herramienta válida para picar ${muestra.name}`);
   }
 
   const antes = inventorySnapshot(bot);
+  const pendientes = [...posiciones];
   let errorDeRecoleccion = null;
+  let sinHerramientaMsg = null;
+  let saltadosInseguros = 0;
+
+  // `collectBlock.collect()` pisa `dontCreateFlow = false` y
+  // `dontMineUnderFallingBlock = false` en `this.movements`. Ocultarlo durante
+  // el minado hace que use los `movements` seguros de `bot.pathfinder` (clave
+  // cerca de lava y grava).
+  const collectBlock = bot.collectBlock;
+  const prevCollectMovements = collectBlock?.movements ?? null;
+  const prevPathMovements = bot.pathfinder?.movements ?? null;
+  if (collectBlock && prevPathMovements) {
+    collectBlock.movements = null;
+  }
+
   try {
-    // `collectBlock` equipa la herramienta correcta solo. Por eso el agente
-    // casi nunca necesita una acción aparte para equipar.
-    await bot.collectBlock.collect(objetivos, {ignoreNoPath: true});
-  } catch (err) {
-    if (bot.isInterrupted()) throw err;
-    errorDeRecoleccion = err;
+    while (pendientes.length > 0) {
+      bot.checkInterrupt();
+
+      const pos = extraerPosicionMasCercana(bot, pendientes);
+      const bloque = bot.blockAt(pos);
+      if (!bloque || !lista.includes(bloque.name)) continue;
+
+      // Re-chequear antes de cada bloque: si la herramienta se rompió a mitad
+      // del lote, cortamos limpio sin perder lo recogido hasta acá.
+      if (!tieneHerramientaValida(bot, bloque)) {
+        sinHerramientaMsg = `Me quedé sin herramienta válida para seguir picando ${bloque.name}`;
+        break;
+      }
+
+      if (bot.pathfinder?.movements?.safeToBreak && !bot.pathfinder.movements.safeToBreak(bloque)) {
+        saltadosInseguros++;
+        continue;
+      }
+
+      try {
+        // Picar bloque a bloque sigue delegando pathing, herramienta y drops a
+        // `collectBlock`, pero evita perder el lote entero si uno es inaccesible
+        // (`ignoreNoPath` tiene `// TODO` sin implementar en mineflayer-collectblock).
+        await collectBlock.collect(bloque, {ignoreNoPath: true});
+        bot.narrate(`Piqué ${bloque.name} en ${formatCoords(pos)}.`);
+      } catch (err) {
+        if (bot.isInterrupted()) throw err;
+        if (!tieneHerramientaValida(bot, bloque) || err?.name === 'NoItem') {
+          sinHerramientaMsg = `Me quedé sin herramienta válida para seguir picando ${bloque.name}`;
+          break;
+        }
+        errorDeRecoleccion = err;
+      }
+    }
+  } finally {
+    if (collectBlock && prevCollectMovements !== null) {
+      collectBlock.movements = prevCollectMovements;
+    }
+    if (!bot.isInterrupted() && prevPathMovements && bot.pathfinder?.movements !== prevPathMovements && bot.pathfinder?.setMovements) {
+      bot.pathfinder.setMovements(prevPathMovements);
+    }
   }
   logHeap('mineBlock: después de collectBlock');
 
   await barrerDrops(bot);
   logHeap('mineBlock: después de recoger drops');
   const ganado = inventoryDiff(antes, inventorySnapshot(bot));
-  if (errorDeRecoleccion && ganado.length === 0) {
-    throw new Error(`No pude recoger ${lista[0]}: ${errorDeRecoleccion.message}`);
+
+  if (sinHerramientaMsg) {
+    if (ganado.length === 0) {
+      throw new Error(sinHerramientaMsg);
+    }
+    bot.narrate(`${sinHerramientaMsg}.`);
+    return ganado;
+  }
+
+  if (ganado.length === 0) {
+    if (errorDeRecoleccion) {
+      throw new Error(`No pude recoger ${lista[0]}: ${errorDeRecoleccion.message}`);
+    }
+    if (saltadosInseguros > 0) {
+      throw new Error(`Los bloques de ${lista[0]} cercanos están junto a lava/agua o bloques inestables`);
+    }
   }
   return ganado;
 }
@@ -315,13 +407,94 @@ const ALREDEDOR = [
   [2, 0, 0], [-2, 0, 0], [0, 0, 2], [0, 0, -2],
 ];
 
-function huecoUsable(bot, spot) {
+function esApoyoBarco(bloque) {
+  return Boolean(bloque && (bloque.boundingBox === 'block' || bloque.name === 'water'));
+}
+
+function huecoUsable(bot, spot, {isBoat = false} = {}) {
   const aqui = bot.blockAt(spot);
   const abajo = bot.blockAt(spot.offset(0, -1, 0));
-  return aqui?.name === 'air' && abajo && abajo.boundingBox === 'block';
+  if (aqui?.name !== 'air' || !abajo) return false;
+  if (!isBoat) return abajo.boundingBox === 'block';
+  const arriba = bot.blockAt(spot.offset(0, 1, 0));
+  return esApoyoBarco(abajo) && (!arriba || arriba.boundingBox !== 'block');
+}
+
+async function colocarBarcoEn(bot, spot, item) {
+  const referencia = bot.blockAt(spot.offset(0, -1, 0));
+  if (!esApoyoBarco(referencia)) {
+    throw new Error(`No hay un bloque ni agua de apoyo válido para poner ${item.name}`);
+  }
+  const contarBarcos = () =>
+    bot.inventory?.items?.().filter((i) => i.name === item.name).reduce((s, i) => s + i.count, 0) ?? 0;
+  const antesInv = contarBarcos();
+  const barcoCerca = () => {
+    for (const ent of Object.values(bot.entities || {})) {
+      if (isBoatEntity(ent) && ent.position?.distanceTo?.(spot.offset(0.5, 0.5, 0.5)) < 4) {
+        return ent;
+      }
+    }
+    return null;
+  };
+
+  await bot.equip(item, 'hand');
+  await bot.lookAt(spot.offset(0.5, 0, 0.5), true);
+
+  let ultimoErr = null;
+  if (referencia.name === 'water' && typeof bot.activateItem === 'function') {
+    try {
+      await bot.activateItem();
+    } catch (err) {
+      ultimoErr = err;
+    }
+    if (!barcoCerca() && contarBarcos() >= antesInv && typeof bot._genericPlace === 'function') {
+      try {
+        await bot._genericPlace(referencia, new Vec3(0, 1, 0), {swingArm: 'right'});
+      } catch (err) {
+        ultimoErr = ultimoErr || err;
+      }
+    }
+  } else if (
+    typeof bot.placeEntity === 'function' &&
+    !item.name.endsWith('_raft') &&
+    !item.name.endsWith('chest_boat')
+  ) {
+    try {
+      await bot.placeEntity(referencia, new Vec3(0, 1, 0));
+    } catch (err) {
+      ultimoErr = err;
+    }
+  } else if (typeof bot._genericPlace === 'function') {
+    try {
+      await bot._genericPlace(referencia, new Vec3(0, 1, 0), {swingArm: 'right'});
+    } catch (err) {
+      ultimoErr = err;
+    }
+  } else if (typeof bot.placeBlock === 'function') {
+    try {
+      await bot.placeBlock(referencia, new Vec3(0, 1, 0));
+    } catch (err) {
+      ultimoErr = err;
+    }
+  }
+
+  let colocado = barcoCerca();
+  if (!colocado) {
+    await bot.safeWait?.(250);
+    colocado = barcoCerca();
+  }
+  if (!colocado && contarBarcos() >= antesInv) {
+    if (ultimoErr) throw ultimoErr;
+    throw new Error(`El servidor no confirmó la colocación de ${item.name} en ${spot}`);
+  }
+  bot.narrate(`Puse ${item.name} en ${formatCoords(colocado?.position || spot)}.`);
+  return colocado;
 }
 
 async function colocarEn(bot, spot, item) {
+  if (isBoatItemName(item.name)) {
+    return colocarBarcoEn(bot, spot, item);
+  }
   const referencia = bot.blockAt(spot.offset(0, -1, 0));
   if (!referencia || referencia.boundingBox !== 'block') {
     throw new Error(`No hay un bloque de apoyo válido para poner ${item.name}`);
@@ -341,6 +514,7 @@ async function colocarEn(bot, spot, item) {
   if (bot.blockAt(spot)?.name !== item.name) {
     throw new Error(`El servidor no confirmó ${item.name} en ${spot}`);
   }
+  bot.narrate(`Puse ${item.name} en ${formatCoords(spot)}.`);
   return bot.blockAt(spot);
 }
 
@@ -357,12 +531,21 @@ export async function ponerBloque(bot, itemName) {
   if (!item) throw new Error(`No tengo ${itemName} en el inventario`);
 
   const base = bot.entity.position.floored();
+  const esBarco = isBoatItemName(item.name);
 
   for (const [dx, dy, dz] of ALREDEDOR) {
     bot.checkInterrupt();
     const spot = base.offset(dx, dy, dz);
-    if (!huecoUsable(bot, spot)) continue;
+    if (!huecoUsable(bot, spot, {isBoat: esBarco})) continue;
     return colocarEn(bot, spot, item);
+  }
+  if (esBarco) {
+    for (const [dx, dy, dz] of ALREDEDOR) {
+      bot.checkInterrupt();
+      const spot = base.offset(dx, dy + 1, dz);
+      if (!huecoUsable(bot, spot, {isBoat: true})) continue;
+      return colocarEn(bot, spot, item);
+    }
   }
 
   // No había lugar: se despeja uno. Se pica lo que hay a la altura del bot,
@@ -407,6 +590,7 @@ export async function asegurarMesa(bot, {ensureItem}) {
   const cerca = bot.findBlock({matching: b => b?.name === 'crafting_table', maxDistance: NEAR});
   if (cerca) {
     await goTo(bot, goalNear(cerca.position, 2));
+    bot.narrate(`Uso mesa de trabajo existente en ${formatCoords(cerca.position)}.`);
     return {mesa: bot.blockAt(cerca.position), puesta: false};
   }
 
@@ -419,7 +603,6 @@ export async function asegurarMesa(bot, {ensureItem}) {
 
   const puesta = await ponerBloque(bot, 'crafting_table');
   await goTo(bot, goalNear(puesta.position, 2));
-  bot.narrate('Puse una mesa de trabajo.');
   return {mesa: bot.blockAt(puesta.position), puesta: true};
 }
 
@@ -429,6 +612,8 @@ export async function levantarMesa(bot, mesa) {
   // el próximo crafteo.
   try {
     await bot.dig(bot.blockAt(mesa.position));
+    await barrerDrops(bot, {radio: 5, max: 3});
+    bot.narrate(`Recogí mi mesa de trabajo de ${formatCoords(mesa.position)}.`);
   } catch {
     // Si no puede, no pasa nada: queda una mesa puesta.
   }
@@ -582,6 +767,7 @@ export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
     }
     try {
       await bot.craft(recetaEjecutable, tandas, null);
+      bot.narrate(`Crafteé ${itemName} (total en inventario: ${contar(bot, itemName)}).`);
     } catch (error) {
       craftLog(bot, profundidad,
         `ERROR al craftear ${itemName}: ${error.message}; inventario=${inventarioTexto(bot)}`);
@@ -610,6 +796,7 @@ export async function ensureItem(bot, itemName, cantidad = 1, profundidad = 0) {
   );
   try {
     await bot.craft(conMesa[0], tandasConMesa, mesa);
+    bot.narrate(`Crafteé ${itemName} en mesa (total en inventario: ${contar(bot, itemName)}).`);
   } catch (error) {
     craftLog(bot, profundidad,
       `ERROR al craftear ${itemName} con mesa: ${error.message}; ` +

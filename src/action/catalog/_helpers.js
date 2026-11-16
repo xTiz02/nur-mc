@@ -1,6 +1,8 @@
 import pathfinder from 'mineflayer-pathfinder';
 import config from '../../../util/constants.js';
+import {isDroppedItem, nombreDelDrop} from '../../../util/mcData.js';
 import {resolvePlayerName} from '../../../util/player_names.js';
+import {BOAT_BLOCKED_ERROR, isSeatedInVehicle} from '../../../util/vehicle.js';
 import {ActionInterrupted} from '../../core/index.js';
 
 const {goals} = pathfinder;
@@ -9,6 +11,31 @@ export {goals};
 
 export const NEAR = config.OBSERVATION_DISTANCE / 2;   // 16
 export const FAR = config.OBSERVATION_DISTANCE;        // 32
+export const DROPS_RADIO = 8;
+
+export function formatCoords(pos) {
+  if (!pos) return '(desconocida)';
+  return `(${Math.floor(pos.x)}, ${Math.floor(pos.y)}, ${Math.floor(pos.z)})`;
+}
+
+/**
+ * Drops tirados dentro de `radius` bloques, ordenados del más cercano al más lejano.
+ */
+export function findNearbyDrops(bot, {radius = DROPS_RADIO, itemName = null} = {}) {
+  const pos = bot.entity?.position;
+  if (!pos) return [];
+  const buscado = itemName ? String(itemName).trim().toLowerCase() : null;
+  return Object.values(bot.entities || {})
+    .filter(e => isDroppedItem(e) && e.position)
+    .map(e => ({entity: e, d: e.position.distanceTo(pos)}))
+    .filter(({entity, d}) => {
+      if (d > radius) return false;
+      if (!buscado) return true;
+      return nombreDelDrop(entity)?.toLowerCase() === buscado;
+    })
+    .sort((a, b) => a.d - b.d)
+    .map(({entity}) => entity);
+}
 
 /** Jugadores cargados dentro del radio, del más cercano al más lejano. */
 export function nearbyPlayers(bot, radius = NEAR) {
@@ -78,6 +105,9 @@ export function nearestEntityNamed(bot, name, radius = NEAR) {
  * vería como un error.
  */
 export async function goTo(bot, goal) {
+  if (isSeatedInVehicle(bot)) {
+    throw new Error(BOAT_BLOCKED_ERROR);
+  }
   try {
     await bot.pathfinder.goto(goal);
   } catch (err) {

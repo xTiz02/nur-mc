@@ -30,6 +30,7 @@ export class ObjectiveLoop {
     this._running = false;
     this._history = [];
     this._recentObjectives = [];
+    this._recentSeq = 0;
     this._lastResult = null;
     this._systemPrompt = buildSystemPrompt();
     // Generación del bucle. Sin esto, al reemplazar un objetivo el bucle
@@ -50,10 +51,12 @@ export class ObjectiveLoop {
       activo: this._running,
       pasos: this._history.map(h => ({accion: h.accion, resultado: h.resultado})),
       recientes: this._recentObjectives.map(o => ({
+        seq: o.seq,
         objetivo: o.objetivo,
         estado: o.estado,
         mensaje: o.mensaje,
         pasos: o.pasosCount,
+        timestamp: o.timestamp,
         hace: Math.round((Date.now() - o.timestamp) / 1000),
       })),
     };
@@ -166,6 +169,8 @@ export class ObjectiveLoop {
     let pasos = 0;
     let sinAccion = 0;
     let errores = 0;
+    let ultimaEtiquetaOk = null;
+    const hechasUnaVez = new Set();
 
     // `gen !== this._gen` significa que otro objetivo tomó el control: este
     // bucle es el viejo y tiene que morirse sin tocar nada.
@@ -254,15 +259,35 @@ export class ObjectiveLoop {
       }
       sinAccion = 0;
 
-      // Validación preventiva: Si el LLM intenta 'explore' pero venimos de fallar
-      // porque un jugador no está o falta un material, bloquear 'explore' y forzar abandono.
-      if (decision.accion?.nombre === 'explore') {
-        const faltaAlgo = /no veo a|demasiado lejos|no est[aá] cerca|no encontr[eé] ning[uú]n|no hay ning[uú]n/i.test(this._lastResult || '');
-        if (faltaAlgo) {
-          this._report('objetivo_imposible',
-            this._lastResult || `No puedo encontrar los recursos necesarios para "${this.objective}". Abandono para no moverme a ciegas y que Nila decida.`);
+      const nombreAccion = decision.accion?.nombre;
+
+      // Validación preventiva de `explore`: sólo se permite si Nila pidió
+      // explícitamente explorar/moverse de zona, nunca tras faltar algo ni
+      // más de una vez por objetivo.
+      if (nombreAccion === 'explore') {
+        const permiteExplorar = /\b(explor|camin|alej|recorr|otra zona|moverse lejos|ir\s+(?:al|hacia)\s+(?:norte|sur|este|oeste))/i
+          .test(this.objective || '');
+        const faltaAlgo = /no veo a|demasiado lejos|no est[aá] cerca|no encontr[eé] ning[uú]n|no hay ning[uú]n/i
+          .test(this._lastResult || '');
+        if (!permiteExplorar || faltaAlgo || hechasUnaVez.has('explore')) {
+          this._report(
+            hechasUnaVez.has('explore') ? 'objetivo_cumplido' : 'objetivo_imposible',
+            hechasUnaVez.has('explore')
+              ? (this._lastResult || `Listo: ${this.objective}.`)
+              : (this._lastResult || `No puedo explorar por cuenta propia con "${this.objective}". Abandono para que Nila decida.`),
+          );
           break;
         }
+      }
+
+      // Evitar picar/recolectar en bucle o repetir idéntica acción ya cumplida.
+      const propuestaEtiqueta = `${nombreAccion}(${JSON.stringify(decision.accion?.args || {})})`;
+      if (
+        (ACCIONES_UNA_VEZ.has(nombreAccion) && hechasUnaVez.has(nombreAccion)) ||
+        (ultimaEtiquetaOk && propuestaEtiqueta === ultimaEtiquetaOk)
+      ) {
+        this._report('objetivo_cumplido', this._lastResult || `Listo: ${this.objective}.`);
+        break;
       }
 
       const salida = await this._runAction(decision.accion);
@@ -272,8 +297,26 @@ export class ObjectiveLoop {
       // Que la interrumpan no cuenta como fallo: significa que algo más
       // importante pasó (un reflejo, una orden de Nila).
       if (salida.status === 'interrupted') {
+        ultimaEtiquetaOk = null;
         await this._pausa();
         continue;
+      }
+
+      if (salida.status === 'ok') {
+        ultimaEtiquetaOk = salida.etiqueta;
+        if (ACCIONES_UNA_VEZ.has(nombreAccion)) {
+          hechasUnaVez.add(nombreAccion);
+          // Explorar siempre cierra tras 1 ejecución. Picar/recolectar también
+          // cierran directo si el objetivo no pide encadenar crafteo/entrega.
+          const tienePasoPosterior = /\b(dar|d[aá]rs|entreg|llev|crafte|hac|hag|fabri|fund|cocin|horne|pon|coloc|constru|escrib|equip|dorm)/i
+            .test(this.objective || '');
+          if (nombreAccion === 'explore' || !tienePasoPosterior) {
+            this._report('objetivo_cumplido', salida.texto || `Listo: ${this.objective}.`);
+            break;
+          }
+        }
+      } else {
+        ultimaEtiquetaOk = null;
       }
 
       // Si una acción orientada a un jugador falla porque no está cargado o está demasiado lejos,
@@ -340,9 +383,15 @@ export class ObjectiveLoop {
       {timeoutMs: tiempoLimite(action)},
     );
 
-    const texto = outcome.error
-      ? `Falló: ${outcome.error}`
-      : (outcome.narration || `${nombre} terminó.`);
+    let texto;
+    if (outcome.status === 'interrupted') {
+      const detalle = outcome.narration ? ` (${outcome.narration})` : '';
+      texto = `Acción interrumpida antes de terminar por ${outcome.reason || 'un evento del juego'}${detalle}. NO des por hecho que se completó.`;
+    } else {
+      texto = outcome.error
+        ? `Falló: ${outcome.error}`
+        : (outcome.narration || `${nombre} terminó.`);
+    }
 
     if (outcome.error) {
       console.error(`[L3] ${nombre} stack de error:\n${outcome.errorStack || '(sin stack disponible)'}`);
@@ -421,17 +470,20 @@ export class ObjectiveLoop {
       return;
     }
     this._recentObjectives.unshift({
+      seq: ++this._recentSeq,
       objetivo: obj,
       estado: estado || 'finalizado',
       mensaje: mensaje || '',
       pasosCount: this._history.length,
       timestamp: Date.now(),
     });
-    if (this._recentObjectives.length > 5) {
+    if (this._recentObjectives.length > 15) {
       this._recentObjectives.pop();
     }
   }
 }
+
+const ACCIONES_UNA_VEZ = new Set(['explore', 'mineBlock', 'collectNearby', 'pickupDrop']);
 
 /**
  * ¿Es el mismo objetivo? Comparación laxa: el LLM escribe "Seguir a Piero" y

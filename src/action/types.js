@@ -35,6 +35,21 @@ function pluralGuess(name) {
   return name.endsWith('s') ? null : `${name}s`;
 }
 
+const GENERIC_WOOD_PREFIXED = new Set([
+  'log', 'planks', 'sign', 'hanging_sign', 'door', 'trapdoor',
+  'fence', 'fence_gate', 'stairs', 'slab', 'boat', 'chest_boat', 'button', 'pressure_plate',
+]);
+
+function genericNameHint(name) {
+  if (GENERIC_WOOD_PREFIXED.has(name)) {
+    return ` (usá prefijo de madera, por ejemplo oak_${name} o acacia_${name})`;
+  }
+  if (name === 'bed') {
+    return ' (usá prefijo de color, por ejemplo white_bed)';
+  }
+  return '';
+}
+
 function makeNameType(kind, lookup, label) {
   return {
     label,
@@ -54,7 +69,7 @@ function makeNameType(kind, lookup, label) {
         return {ok: true, value: alt, note: `corregí "${name}" a "${alt}"`};
       }
 
-      return {ok: false, error: `"${name}" no es un ${kind} que exista en Minecraft`};
+      return {ok: false, error: `"${name}" no es un ${kind} que exista en Minecraft${genericNameHint(name)}`};
     },
   };
 }

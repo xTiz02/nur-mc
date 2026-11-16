@@ -1,5 +1,5 @@
 import {getItemId} from '../../../util/mcData.js';
-import {NEAR, goTo, goalNear} from './_helpers.js';
+import {DROPS_RADIO, NEAR, formatCoords, goTo, goalNear} from './_helpers.js';
 import {
   asegurarMesa, barrerDrops, contar, ensureItem, ponerBloque, seFunde,
 } from './_skills.js';
@@ -35,7 +35,7 @@ export default [
       }
 
       const antes = contar(bot, itemName);
-      bot.narrate(`Me pongo a hacer ${count} ${itemName}.`);
+      bot.narrate(`Me pongo a craftear ${count} ${itemName} en ${formatCoords(bot.entity?.position)}.`);
 
       bot.checkInterrupt();
       await ensureItem(bot, itemName, antes + count);
@@ -43,7 +43,7 @@ export default [
       bot.checkInterrupt();
       const hechos = contar(bot, itemName) - antes;
       bot.narrate(hechos > 0
-        ? `Listo, tengo ${contar(bot, itemName)} ${itemName}.`
+        ? `Terminé de craftear: obtuve ${hechos} ${itemName} (total en inventario: ${contar(bot, itemName)}).`
         : `No conseguí hacer ${itemName}.`);
 
       // Si crafteó armadura, que se la ponga.
@@ -110,7 +110,11 @@ export default [
       }
 
       if (puesto) {
-        try { await bot.dig(bot.blockAt(horno.position)); } catch { /* queda puesto */ }
+        try {
+          await bot.dig(bot.blockAt(horno.position));
+          await barrerDrops(bot, {radio: 5, max: 3});
+          bot.narrate(`Recogí mi horno de ${formatCoords(horno.position)}.`);
+        } catch { /* queda puesto */ }
       }
     },
   },
@@ -118,8 +122,8 @@ export default [
   {
     name: 'explore',
     description:
-      'Camina un rato hacia una dirección para cambiar de zona. Sirve cuando ' +
-      'no encuentra algo cerca: explorar y volver a intentar.',
+      'Camina UNA vez hacia una dirección para moverse de zona. Sólo usar ' +
+      'si el objetivo pide explícitamente explorar; prohibido repetir en bucle.',
     params: {
       blocks: {type: 'int', domain:[8, 40], default: 20, description: 'cuántos bloques alejarse'},
       direction: {
@@ -133,7 +137,7 @@ export default [
       const desde = bot.entity.position.clone();
       const destino = desde.offset(dx * blocks, 0, dz * blocks);
 
-      bot.narrate(`Me voy a explorar hacia ${nombreDelRumbo(dx, dz)}.`);
+      bot.narrate(`Camino ${blocks} bloques hacia ${nombreDelRumbo(dx, dz)} desde ${formatCoords(desde)}.`);
       try {
         await goTo(bot, goalNear(destino, 4));
       } catch (err) {
@@ -141,11 +145,12 @@ export default [
         // Que no llegue exacto no importa: lo que sirve es haberse movido.
       }
 
-      await barrerDrops(bot);
-      const avanzado = Math.round(bot.entity.position.distanceTo(desde));
+      await barrerDrops(bot, {radio: DROPS_RADIO});
+      const actual = bot.entity?.position;
+      const avanzado = actual ? Math.round(actual.distanceTo(desde)) : 0;
       bot.narrate(avanzado > 8
-        ? `Avancé ${avanzado} bloques. Ahora estoy en otra zona.`
-        : `Casi no pude avanzar, hay algo bloqueando el camino.`);
+        ? `Avancé ${avanzado} bloques hasta ${formatCoords(actual)}.`
+        : `Casi no pude avanzar desde ${formatCoords(desde)}, hay obstáculos en el camino.`);
     },
   },
 ];
@@ -165,6 +170,7 @@ async function asegurarHorno(bot) {
   const cerca = bot.findBlock({matching: b => b?.name === 'furnace', maxDistance: NEAR});
   if (cerca) {
     await goTo(bot, goalNear(cerca.position, 2));
+    bot.narrate(`Uso horno existente en ${formatCoords(cerca.position)}.`);
     return {horno: bot.blockAt(cerca.position), puesto: false};
   }
   if (contar(bot, 'furnace') === 0) {
@@ -174,7 +180,6 @@ async function asegurarHorno(bot) {
   await goTo(bot, goalNear(puesto.position, 2));
   // Un respiro para que el servidor confirme la colocación antes de abrirlo.
   await bot.safeWait(400);
-  bot.narrate('Puse un horno.');
   return {horno: bot.blockAt(puesto.position), puesto: true};
 }
 

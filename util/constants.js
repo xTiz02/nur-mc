@@ -165,7 +165,7 @@ export default {
     // Granularidad de `safeWait`: cada cuánto se chequea la interrupción.
     WAIT_CHUNK_MS: 200,
     // La narración se recorta a esto conservando principio y final.
-    MAX_NARRATION_CHARS: 500,
+    MAX_NARRATION_CHARS: 1200,
     // Detección de bucle: N acciones separadas por menos de esto = algo se
     // está retroalimentando.
     LOOP_WINDOW_MS: 20,
@@ -179,7 +179,7 @@ export default {
      * y de la historia se encarga la memoria de Nila.
      */
     BITACORA: {
-      MAX: 25,
+      MAX: 40,
       TTL_MS: 900000,   // 15 minutos
     },
   },

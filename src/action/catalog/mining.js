@@ -1,6 +1,5 @@
-import {isDroppedItem} from '../../../util/mcData.js';
-import {FAR,NEAR, goTo, goalNear} from './_helpers.js';
-import {barrerDrops, fuentesDe, picarBloques} from './_skills.js';
+import {DROPS_RADIO, findNearbyDrops, formatCoords, goTo, goalNear} from './_helpers.js';
+import {barrerDrops, fuentesDe, inventoryDiff, inventorySnapshot, picarBloques} from './_skills.js';
 
 /**
  * Los LLM confunden mineral y mena todo el tiempo: piden "coal" cuando lo que
@@ -39,7 +38,7 @@ export default [
     },
     timeoutMs: 120000,
     execute: async (bot, {blockType, count}) => {
-      bot.narrate(`Me pongo a picar ${blockType}.`);
+      bot.narrate(`Busco hasta ${count} ${blockType} cerca de ${formatCoords(bot.entity?.position)} para picar.`);
 
       // Picar y recoger van juntos SIEMPRE: antes esto dejaba los drops en el
       // piso y el agente gastaba otro prompt en levantarlos, muchas veces con
@@ -49,36 +48,35 @@ export default [
 
       bot.checkInterrupt();
       bot.narrate(ganado.length
-        ? `Junté ${ganado.join(', ')}.`
-        : `Piqué pero no junté nada de ${blockType}.`);
+        ? `Terminé de picar ${blockType}; obtuve: ${ganado.join(', ')}.`
+        : `Piqué ${blockType} pero no junté nada.`);
     },
   },
 
   {
     name: 'collectNearby',
-    description: 'Recoge los ítems tirados en el suelo que tenga cerca.',
+    description: `Recoge ítems tirados en el suelo dentro de <=${DROPS_RADIO} bloques.`,
     params: {
       itemType: {type: 'ItemName', required: false, description: 'opcional: recoger sólo este ítem'},
     },
     timeoutMs: 60000,
     execute: async (bot, {itemType}) => {
+      const antes = inventorySnapshot(bot);
       if (!itemType) {
-        const juntados = await barrerDrops(bot, {radio: NEAR});
-        bot.narrate(juntados > 0
-          ? `Junté ${juntados} cosa(s) del suelo.`
-          : 'No hay nada tirado por acá.');
+        const juntados = await barrerDrops(bot, {radio: DROPS_RADIO});
+        const ganado = inventoryDiff(antes, inventorySnapshot(bot));
+        bot.narrate(ganado.length
+          ? `Recogí del suelo cerca de ${formatCoords(bot.entity?.position)}: ${ganado.join(', ')}.`
+          : (juntados > 0
+            ? `Revisé ${juntados} drop(s) cercanos pero ya no quedaban ítems.`
+            : `No hay nada tirado a menos de ${DROPS_RADIO} bloques.`));
         return;
       }
 
-      const drops = Object.values(bot.entities).filter(e =>
-        isDroppedItem(e) &&
-        e.position &&
-        e.position.distanceTo(bot.entity.position) < FAR &&
-        nombreDelDrop(e) === itemType,
-      );
+      const drops = findNearbyDrops(bot, {radius: DROPS_RADIO, itemName: itemType});
 
       if (drops.length === 0) {
-        bot.narrate(`No hay nada tirado por acá de ${itemType}.`);
+        bot.narrate(`No hay nada tirado de ${itemType} a menos de ${DROPS_RADIO} bloques.`);
         return;
       }
 
@@ -95,21 +93,10 @@ export default [
         }
       }
 
-      bot.narrate(`Junté ${recogidos} cosa(s) del suelo.`);
+      const ganado = inventoryDiff(antes, inventorySnapshot(bot));
+      bot.narrate(ganado.length
+        ? `Recogí cerca de ${formatCoords(bot.entity?.position)}: ${ganado.join(', ')}.`
+        : `Me acerqué a ${recogidos} drop(s) de ${itemType}, sin sumar ítems nuevos.`);
     },
   },
 ];
-
-/**
- * Qué objeto es un ítem tirado.
- *
- * El `name` de la ENTIDAD siempre es `item` — el nombre real del objeto está
- * en el stack que lleva adentro. Filtrar por `e.name` nunca acertaba.
- */
-function nombreDelDrop(entity) {
-  try {
-    return entity.getDroppedItem?.()?.name || null;
-  } catch {
-    return null;
-  }
-}

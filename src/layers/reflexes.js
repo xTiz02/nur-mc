@@ -1,6 +1,7 @@
 import pathfinder from 'mineflayer-pathfinder';
 import config from '../../util/constants.js';
 import {isHostile} from '../../util/mcData.js';
+import {isSeatedInVehicle} from '../../util/vehicle.js';
 import {enemigoCerca} from './threat.js';
 import {equiparMejorArma, pelearCon} from '../core/pelea.js';
 
@@ -31,7 +32,7 @@ export default [
     minIntervalMs: 0,
     useSlot: false,   // es apretar "saltar": no tiene sentido tomar el slot
     shouldRun: (bot) => {
-      if (!bot.entity) return false;
+      if (!bot.entity || isSeatedInVehicle(bot)) return false;
       const cabeza = bot.blockAt(bot.entity.position.offset(0, 1, 0));
       return cabeza?.name === 'water' && bot.oxygenLevel !== undefined && bot.oxygenLevel < R.DROWNING_OXYGEN;
     },
@@ -50,7 +51,7 @@ export default [
     minIntervalMs: 3000,
     timeoutMs: 20000,
     shouldRun: (bot) => {
-      if (!bot.entity) return false;
+      if (!bot.entity || isSeatedInVehicle(bot)) return false;
       const pies = bot.blockAt(bot.entity.position);
       const abajo = bot.blockAt(bot.entity.position.offset(0, -1, 0));
       return pies?.name === 'lava' || abajo?.name === 'lava' || pies?.name === 'fire';
@@ -80,7 +81,7 @@ export default [
     minIntervalMs: 5000,
     timeoutMs: 20000,
     shouldRun: (bot) => {
-      if (!bot.entity || bot.health > R.LOW_HEALTH) return false;
+      if (!bot.entity || isSeatedInVehicle(bot) || bot.health > R.LOW_HEALTH) return false;
       return !!bot.nearestEntity(e => isHostile(e) &&
         e.position.distanceTo(bot.entity.position) < R.FLEE_RANGE);
     },
@@ -108,7 +109,7 @@ export default [
     // los neutrales que hayan pegado primero. Acá NO se re-chequea el
     // creeper: no está en la lista, así que ya no puede aparecer.
     shouldRun: (bot) => {
-      if (!bot.entity || bot.health <= R.LOW_HEALTH) return false;   // eso lo maneja huirConVidaBaja
+      if (!bot.entity || isSeatedInVehicle(bot) || bot.health <= R.LOW_HEALTH) return false;   // eso lo maneja huirConVidaBaja
       return !!enemigoCerca(bot);
     },
     run: async (bot) => {
@@ -166,7 +167,7 @@ export default [
     minIntervalMs: 2000,
     timeoutMs: 15000,
     shouldRun: (bot) => {
-      if (!bot.entity) return false;
+      if (!bot.entity || isSeatedInVehicle(bot)) return false;
       return !!bot.nearestEntity(e => e.name === 'creeper' &&
         e.position.distanceTo(bot.entity.position) < R.CREEPER_RANGE);
     },
@@ -190,7 +191,7 @@ export default [
     _lastPos: null,
     _stuckSince: 0,
     shouldRun(bot, ctx) {
-      if (!bot.entity) return false;
+      if (!bot.entity || isSeatedInVehicle(bot)) return false;
       // Peleando NO está trabada. El pvp le pone un GoalFollow al objetivo, así
       // que el pathfinder dice "me muevo" mientras ella se queda al lado del
       // mob dándole golpes — que es exactamente el patrón que este reflejo

@@ -1,4 +1,5 @@
 import config from '../../util/constants.js';
+import {isSeatedInVehicle, syncVehicleState} from '../../util/vehicle.js';
 import {NEAR} from '../action/catalog/_helpers.js';
 
 /**
@@ -26,6 +27,7 @@ const S = config.LAYERS.SOCIAL;
 const dado = (p) => Math.random() < p;
 
 function quieto(bot) {
+  syncVehicleState(bot);
   return bot.entity && !bot.pathfinder?.isMoving?.();
 }
 
@@ -105,7 +107,7 @@ export default [
     layer: 1,
     description: 'Pega un saltito cuando hay alguien cerca. Sin motivo.',
     shouldRun(bot) {
-      return quieto(bot) && jugadoresCerca(bot, S.JUMP_RANGE).length > 0 && dado(this._prob);
+      return !isSeatedInVehicle(bot) && quieto(bot) && jugadoresCerca(bot, S.JUMP_RANGE).length > 0 && dado(this._prob);
     },
     run: async (bot) => {
       const veces = 1 + Math.floor(Math.random() * 2);
@@ -122,7 +124,7 @@ export default [
     layer: 1,
     description: 'Se agacha un momento, como espiando.',
     shouldRun(bot) {
-      return quieto(bot) && dado(this._prob);
+      return !isSeatedInVehicle(bot) && quieto(bot) && dado(this._prob);
     },
     run: async (bot) => {
       bot.setControlState('sneak', true);

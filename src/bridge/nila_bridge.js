@@ -1,6 +1,7 @@
 import {io} from 'socket.io-client';
 import config from '../../util/constants.js';
 import {resolvePlayerName} from '../../util/player_names.js';
+import {assertCanExecuteInVehicle} from '../../util/vehicle.js';
 import registry, {tiempoLimite} from '../action/index.js';
 import {getWorldState} from '../agent/world_state.js';
 import {StopReason} from '../core/errors.js';
@@ -203,6 +204,16 @@ export class NilaBridge {
     this.socket.on('mc:get_environment', () => {
       this.sendEnvironment();
     });
+
+    this.socket.on('mc:board_boat', async () => {
+      console.log('[nila→mc] subir a barco cercano');
+      await this.correrAccion('boardBoat', {});
+    });
+
+    this.socket.on('mc:leave_boat', async () => {
+      console.log('[nila→mc] bajar del barco');
+      await this.correrAccion('dismountBoat', {});
+    });
   }
 
   /**
@@ -240,6 +251,14 @@ export class NilaBridge {
     const check = registry.validate(nombre, args);
     if (!check.ok) {
       console.warn(`[nila→mc] ${nombre}: ${check.errors.join('; ')}`);
+      return;
+    }
+
+    try {
+      assertCanExecuteInVehicle(this.bot, accion);
+    } catch (err) {
+      console.warn(`[nila→mc] ${nombre}: ${err.message}`);
+      this.sendEvent({tipo: 'accion_fallida', mensaje: `No pude: ${err.message}`});
       return;
     }
 
@@ -313,6 +332,11 @@ export class NilaBridge {
 
     // Terminó, o la cortó una orden nueva. En los dos casos ya no hay deuda.
     if (reanudando) this.olvidarPendiente();
+
+    // Sincroniza el estado de barco al instante en Python al subir o bajar.
+    if (salida.status === 'done' && (nombre === 'boardBoat' || nombre === 'dismountBoat')) {
+      this.sendEnvironment();
+    }
   }
 
   /**

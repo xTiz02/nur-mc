@@ -1,6 +1,7 @@
 import {tiempoLimite} from './registry.js';
 import actionRegistry from '../action/index.js';
 import config from '../../util/constants.js';
+import {assertCanExecuteInVehicle} from '../../util/vehicle.js';
 import {StopReason} from '../core/index.js';
 
 /**
@@ -76,6 +77,19 @@ class ActionExecutor {
         }
         for (const note of check.notes) {
           console.log(`[${requestId}]   ~ ${action.name}: ${note}`);
+        }
+
+        try {
+          assertCanExecuteInVehicle(this.bot, actionDef);
+        } catch (err) {
+          allSuccessful = false;
+          results.push({
+            action: action.name,
+            success: false,
+            error: err.message,
+          });
+          console.error(`[${requestId}] ✗ ${action.name}: ${err.message}`);
+          continue;
         }
 
         const outcome = await this.slot.run(

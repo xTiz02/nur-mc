@@ -1,5 +1,5 @@
 import config from '../../../util/constants.js';
-import {NEAR, findPlayer, nearbyPlayers} from './_helpers.js';
+import {NEAR, findPlayer, formatCoords, nearbyPlayers} from './_helpers.js';
 import {ponerBloque} from './_skills.js';
 
 const G = config.GESTOS.AGACHARSE;
@@ -78,6 +78,7 @@ export default [
   {
     name: 'chat',
     description: 'Dice algo por el chat público de Minecraft.',
+    allowInVehicle: true,
     params: {
       message: {type: 'string', description: 'qué decir'},
     },
@@ -91,6 +92,7 @@ export default [
   {
     name: 'whisper',
     description: 'Le manda un mensaje privado a un jugador. Sólo para cosas privadas.',
+    allowInVehicle: true,
     params: {
       playerName: {type: 'PlayerName', description: 'a quién'},
       message: {type: 'string', description: 'qué decirle'},
@@ -106,6 +108,7 @@ export default [
   {
     name: 'lookAtPlayer',
     description: 'Mira a un jugador a la cara.',
+    allowInVehicle: true,
     params: {
       playerName: {type: 'PlayerName', description: 'a quién mirar'},
     },
@@ -121,6 +124,7 @@ export default [
   {
     name: 'nodHead',
     description: 'Asiente con la cabeza, como diciendo que sí.',
+    allowInVehicle: true,
     params: {},
     timeoutMs: 10000,
     execute: async (bot) => {
@@ -132,6 +136,7 @@ export default [
   {
     name: 'shakeHead',
     description: 'Niega con la cabeza, como diciendo que no.',
+    allowInVehicle: true,
     params: {},
     timeoutMs: 10000,
     execute: async (bot) => {
@@ -236,13 +241,14 @@ export default [
         throw new Error('Puse el cartel pero no lo encuentro para escribirle');
       }
       bot.updateSign(cartel, lineas.join('\n'));
-      bot.narrate(`Puse un cartel que dice "${lineas.join(' / ')}".`);
+      bot.narrate(`Puse un ${item.name} en ${formatCoords(puesto.position)} que dice "${lineas.join(' / ')}".`);
     },
   },
 
   {
     name: 'whoIsNearby',
     description: 'Mira quién está cerca. No hace nada, sólo informa.',
+    allowInVehicle: true,
     params: {},
     timeoutMs: 5000,
     execute: async (bot) => {
