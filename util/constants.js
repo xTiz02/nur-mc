@@ -32,6 +32,9 @@ export default {
   PLAYER_ALIASES: {
     Piero02: 'Piero',
     Piero: 'Piero',
+    Renzo: 'RENZOZF',
+    RenzoZF: 'RENZOZF',
+    'Nestey Walker': 'RENZOZF',
   },
 
   // ── Puente con el agente Python ────────────────────────────────────────

@@ -68,6 +68,7 @@ export function getWorldState(bot) {
 
   return {
     posicion: pos ? {x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z)} : null,
+    aCieloAbierto: aCieloAbierto(bot),
     vida: bot.health,
     comida: bot.food,
     bioma: biomaDe(bot),
@@ -83,6 +84,7 @@ export function getWorldState(bot) {
     inventario: inventario(bot),
     espacioInventario: espacioInventario(bot),
     jugadores: jugadores(bot),
+    jugadoresConectados: jugadoresConectados(bot),
     entidades: entidades(bot),
     drops: dropsCerca(bot),
     bloques: bloquesCerca(bot),
@@ -94,7 +96,12 @@ export function renderWorldState(bot) {
   const s = getWorldState(bot);
   const lineas = [];
 
-  lineas.push(`Posición: ${s.posicion ? `x=${s.posicion.x} y=${s.posicion.y} z=${s.posicion.z}` : 'desconocida'}`);
+  const cieloTxt = s.aCieloAbierto === true
+    ? ' (a cielo abierto)'
+    : s.aCieloAbierto === false
+      ? ' (bajo techo / posible cueva)'
+      : '';
+  lineas.push(`Posición: ${s.posicion ? `x=${s.posicion.x} y=${s.posicion.y} z=${s.posicion.z}${cieloTxt}` : 'desconocida'}`);
   if (s.enBarco) {
     const movTxt = s.barcoEnMovimiento ? 'en movimiento (viajando)' : 'detenido';
     const compTxt = s.acompanantesBarco?.length
@@ -188,6 +195,39 @@ function jugadores(bot) {
     .filter(p => p.d < JUGADORES_RADIO)
     .sort((a, b) => a.d - b.d)
     .map(p => ({nombre: p.nombre, distancia: Math.round(p.d)}));
+}
+
+/** Todos los jugadores conectados al servidor según Tab-list, sin usar ubicación. */
+function jugadoresConectados(bot) {
+  const vistos = new Set();
+  for (const [key, p] of Object.entries(bot.players || {})) {
+    const nombre = String(p?.username || key || '').trim();
+    if (!nombre || nombre === bot.username) continue;
+    vistos.add(nombre);
+  }
+  return [...vistos].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Comprueba si sobre la cabeza del bot hay cielo despejado o techo sólido.
+ * Ignora hojas/lianas para no confundir un bosque al aire libre con una cueva.
+ */
+export function aCieloAbierto(bot) {
+  const pos = bot.entity?.position;
+  if (!pos || typeof bot.blockAt !== 'function') return null;
+  const cursor = typeof pos.floored === 'function'
+    ? pos.floored()
+    : {x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z)};
+  const baseY = cursor.y;
+  const maxDy = Math.min(48, 319 - baseY);
+  for (let dy = 2; dy <= maxDy; dy++) {
+    cursor.y = baseY + dy;
+    const b = bot.blockAt(cursor);
+    if (!b || IGNORED_BLOCKS.has(b.name)) continue;
+    if (b.name.endsWith('_leaves') || b.name === 'vine') continue;
+    if (b.boundingBox === 'block') return false;
+  }
+  return true;
 }
 
 function entidades(bot) {

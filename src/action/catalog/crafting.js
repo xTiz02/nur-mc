@@ -1,5 +1,6 @@
 import {getItemId} from '../../../util/mcData.js';
-import {DROPS_RADIO, NEAR, formatCoords, goTo, goalNear} from './_helpers.js';
+import {aCieloAbierto} from '../../agent/world_state.js';
+import {DROPS_RADIO, NEAR, goTo, goalNear} from './_helpers.js';
 import {
   asegurarMesa, barrerDrops, contar, ensureItem, ponerBloque, seFunde,
 } from './_skills.js';
@@ -35,7 +36,7 @@ export default [
       }
 
       const antes = contar(bot, itemName);
-      bot.narrate(`Me pongo a craftear ${count} ${itemName} en ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate(`Me pongo a craftear ${count} ${itemName}.`);
 
       bot.checkInterrupt();
       await ensureItem(bot, itemName, antes + count);
@@ -113,7 +114,7 @@ export default [
         try {
           await bot.dig(bot.blockAt(horno.position));
           await barrerDrops(bot, {radio: 5, max: 3});
-          bot.narrate(`Recogí mi horno de ${formatCoords(horno.position)}.`);
+          bot.narrate('Recogí mi horno.');
         } catch { /* queda puesto */ }
       }
     },
@@ -122,22 +123,31 @@ export default [
   {
     name: 'explore',
     description:
-      'Camina UNA vez hacia una dirección para moverse de zona. Sólo usar ' +
-      'si el objetivo pide explícitamente explorar; prohibido repetir en bucle.',
+      'Camina UNA vez hacia una dirección para moverse de zona o intentar salir a la superficie. ' +
+      'Sólo usar si el objetivo pide explícitamente explorar o salir de una cueva; prohibido repetir en bucle.',
     params: {
-      blocks: {type: 'int', domain:[8, 40], default: 20, description: 'cuántos bloques alejarse'},
+      blocks: {type: 'int', domain: [8, 40], default: 20, description: 'cuántos bloques alejarse'},
       direction: {
         type: 'string', default: 'cualquiera',
-        description: 'norte, sur, este, oeste o "cualquiera"',
+        description: 'norte, sur, este, oeste, superficie o "cualquiera"',
       },
     },
     timeoutMs: 180000,
     execute: async (bot, {blocks, direction}) => {
-      const [dx, dz] = rumbo(direction);
       const desde = bot.entity.position.clone();
-      const destino = desde.offset(dx * blocks, 0, dz * blocks);
+      const quiereSuperficie = /arriba|superficie|afuera|cielo/i.test(String(direction || ''));
+      const [dx, dz] = rumbo(direction);
 
-      bot.narrate(`Camino ${blocks} bloques hacia ${nombreDelRumbo(dx, dz)} desde ${formatCoords(desde)}.`);
+      let destino = null;
+      if (quiereSuperficie) {
+        destino = buscarSalidaSuperficie(bot, desde, Math.max(blocks, 16))
+          || desde.offset(dx * Math.min(blocks, 20), 12, dz * Math.min(blocks, 20));
+        bot.narrate('Busco una salida hacia la superficie.');
+      } else {
+        destino = desde.offset(dx * blocks, 0, dz * blocks);
+        bot.narrate(`Camino ${blocks} bloques hacia ${nombreDelRumbo(dx, dz)}.`);
+      }
+
       try {
         await goTo(bot, goalNear(destino, 4));
       } catch (err) {
@@ -148,9 +158,18 @@ export default [
       await barrerDrops(bot, {radio: DROPS_RADIO});
       const actual = bot.entity?.position;
       const avanzado = actual ? Math.round(actual.distanceTo(desde)) : 0;
+      const cielo = aCieloAbierto(bot);
+      if (quiereSuperficie && cielo === false) {
+        bot.narrate(avanzado > 6
+          ? `Avancé ${avanzado} bloques buscando la salida, pero sigo bajo techo.`
+          : 'No encontré salida despejada hacia la superficie cerca.');
+        return;
+      }
       bot.narrate(avanzado > 8
-        ? `Avancé ${avanzado} bloques hasta ${formatCoords(actual)}.`
-        : `Casi no pude avanzar desde ${formatCoords(desde)}, hay obstáculos en el camino.`);
+        ? (quiereSuperficie && cielo === true
+          ? `Salí a campo abierto tras avanzar ${avanzado} bloques.`
+          : `Avancé ${avanzado} bloques hacia otra zona.`)
+        : 'Casi no pude avanzar, hay obstáculos en el camino.');
     },
   },
 ];
@@ -170,7 +189,7 @@ async function asegurarHorno(bot) {
   const cerca = bot.findBlock({matching: b => b?.name === 'furnace', maxDistance: NEAR});
   if (cerca) {
     await goTo(bot, goalNear(cerca.position, 2));
-    bot.narrate(`Uso horno existente en ${formatCoords(cerca.position)}.`);
+    bot.narrate('Uso horno existente cercano.');
     return {horno: bot.blockAt(cerca.position), puesto: false};
   }
   if (contar(bot, 'furnace') === 0) {
@@ -209,4 +228,43 @@ function nombreDelRumbo(dx, dz) {
   if (dz > 0) return 'el sur';
   if (dx > 0) return 'el este';
   return 'el oeste';
+}
+
+/** Busca cerca y más arriba un punto de aire con suelo firme bajo cielo despejado. */
+function buscarSalidaSuperficie(bot, desde, radio = 24) {
+  if (!desde || typeof bot.blockAt !== 'function') return null;
+  const step = 4;
+  let mejor = null;
+  let mejorScore = Infinity;
+  for (let dy = 2; dy <= 24; dy += step) {
+    for (let dx = -radio; dx <= radio; dx += step) {
+      for (let dz = -radio; dz <= radio; dz += step) {
+        if (dx === 0 && dz === 0) continue;
+        const cand = desde.offset(dx, dy, dz);
+        const aqui = bot.blockAt(cand);
+        const arriba = bot.blockAt(cand.offset(0, 1, 0));
+        const abajo = bot.blockAt(cand.offset(0, -1, 0));
+        if (!aqui || !arriba || !abajo) continue;
+        if (aqui.name !== 'air' && aqui.name !== 'cave_air') continue;
+        if (arriba.name !== 'air' && arriba.name !== 'cave_air') continue;
+        if (abajo.boundingBox !== 'block') continue;
+        // Verifica columna despejada arriba para confirmar que da al exterior.
+        let cielo = true;
+        for (let up = 2; up <= 28; up += 2) {
+          const bUp = bot.blockAt(cand.offset(0, up, 0));
+          if (bUp && bUp.boundingBox === 'block' && !bUp.name.endsWith('_leaves')) {
+            cielo = false;
+            break;
+          }
+        }
+        if (!cielo) continue;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < mejorScore) {
+          mejorScore = dist;
+          mejor = cand;
+        }
+      }
+    }
+  }
+  return mejor;
 }

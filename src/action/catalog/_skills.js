@@ -2,7 +2,7 @@ import {Vec3} from 'vec3';
 import {installToolSafetyPatch} from '../../../util/bot-patches.js';
 import {getItemId, isDroppedItem} from '../../../util/mcData.js';
 import {isBoatEntity, isBoatItemName} from '../../../util/vehicle.js';
-import {DROPS_RADIO, FAR, NEAR, formatCoords, goTo, goalNear} from './_helpers.js';
+import {DROPS_RADIO, FAR, NEAR, goTo, goalNear} from './_helpers.js';
 
 /**
  * Habilidades compuestas: los pasos que en Minecraft SIEMPRE van juntos.
@@ -40,7 +40,7 @@ import {DROPS_RADIO, FAR, NEAR, formatCoords, goTo, goalNear} from './_helpers.j
 // El resto se resuelve solo por receta.
 const FUENTES = {
   // item que quiero        → bloques que lo sueltan
-  oak_log:      ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log'],
+  oak_log:      ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log', 'mangrove_log', 'cherry_log'],
   cobblestone:  ['stone', 'cobblestone'],
   coal:         ['coal_ore', 'deepslate_coal_ore'],
   raw_iron:     ['iron_ore', 'deepslate_iron_ore'],
@@ -132,6 +132,11 @@ export function contarTroncos(bot) {
   return bot.inventory.items()
     .filter(i => i.name.endsWith('_log'))
     .reduce((n, i) => n + i.count, 0);
+}
+
+/** True si hay al menos un tronco de cualquier especie dentro del radio local. */
+export function hayAlgunTroncoCerca(bot) {
+  return buscarBloquesCercanos(bot, FUENTES.oak_log, 1).length > 0;
 }
 
 export function inventorySnapshot(bot) {
@@ -292,6 +297,12 @@ export async function picarBloques(bot, nombres, cantidad) {
   const posiciones = buscarBloquesCercanos(bot, lista, cantidad);
   logHeap(`mineBlock: después de buscar (${posiciones.length} objetivos)`);
   if (posiciones.length === 0) {
+    const buscaMadera = lista.length > 0 && lista.every(n => n.endsWith('_log'));
+    if (buscaMadera && !hayAlgunTroncoCerca(bot) && contarTroncos(bot) === 0) {
+      throw new Error(
+        `No encontré ningún árbol ni tronco cerca (en ${SEARCH_HORIZONTAL_RADIUS} bloques) ni tengo madera suficiente en el inventario`,
+      );
+    }
     throw new Error(`No encontré ningún ${lista[0]} cerca`);
   }
 
@@ -344,7 +355,7 @@ export async function picarBloques(bot, nombres, cantidad) {
         // `collectBlock`, pero evita perder el lote entero si uno es inaccesible
         // (`ignoreNoPath` tiene `// TODO` sin implementar en mineflayer-collectblock).
         await collectBlock.collect(bloque, {ignoreNoPath: true});
-        bot.narrate(`Piqué ${bloque.name} en ${formatCoords(pos)}.`);
+        bot.narrate(`Piqué ${bloque.name}.`);
       } catch (err) {
         if (bot.isInterrupted()) throw err;
         if (!tieneHerramientaValida(bot, bloque) || err?.name === 'NoItem') {
@@ -487,7 +498,7 @@ async function colocarBarcoEn(bot, spot, item) {
     if (ultimoErr) throw ultimoErr;
     throw new Error(`El servidor no confirmó la colocación de ${item.name} en ${spot}`);
   }
-  bot.narrate(`Puse ${item.name} en ${formatCoords(colocado?.position || spot)}.`);
+  bot.narrate(`Puse ${item.name}.`);
   return colocado;
 }
 
@@ -514,7 +525,7 @@ async function colocarEn(bot, spot, item) {
   if (bot.blockAt(spot)?.name !== item.name) {
     throw new Error(`El servidor no confirmó ${item.name} en ${spot}`);
   }
-  bot.narrate(`Puse ${item.name} en ${formatCoords(spot)}.`);
+  bot.narrate(`Puse ${item.name}.`);
   return bot.blockAt(spot);
 }
 
@@ -590,7 +601,7 @@ export async function asegurarMesa(bot, {ensureItem}) {
   const cerca = bot.findBlock({matching: b => b?.name === 'crafting_table', maxDistance: NEAR});
   if (cerca) {
     await goTo(bot, goalNear(cerca.position, 2));
-    bot.narrate(`Uso mesa de trabajo existente en ${formatCoords(cerca.position)}.`);
+    bot.narrate('Uso mesa de trabajo existente.');
     return {mesa: bot.blockAt(cerca.position), puesta: false};
   }
 
@@ -613,7 +624,7 @@ export async function levantarMesa(bot, mesa) {
   try {
     await bot.dig(bot.blockAt(mesa.position));
     await barrerDrops(bot, {radio: 5, max: 3});
-    bot.narrate(`Recogí mi mesa de trabajo de ${formatCoords(mesa.position)}.`);
+    bot.narrate('Recogí mi mesa de trabajo.');
   } catch {
     // Si no puede, no pasa nada: queda una mesa puesta.
   }
@@ -851,13 +862,25 @@ function ingredientesDe(bot, receta) {
 
 function elegirRecetaPorMateriales(bot, recetas) {
   return recetas
-    .map((receta, indice) => ({
-      receta,
-      indice,
-      disponibles: ingredientesDe(bot, receta)
-        .reduce((total, ing) => total + Math.min(materialDisponible(bot, ing.nombre), ing.cantidad), 0),
-    }))
-    .sort((a, b) => b.disponibles - a.disponibles || a.indice - b.indice)[0].receta;
+    .map((receta, indice) => {
+      const ings = ingredientesDe(bot, receta);
+      const todosCompletos = ings.every(ing => materialDisponible(bot, ing.nombre) >= ing.cantidad);
+      const disponibles = ings.reduce(
+        (total, ing) => total + Math.min(materialDisponible(bot, ing.nombre), ing.cantidad),
+        0,
+      );
+      return {
+        receta,
+        indice,
+        todosCompletos: Number(todosCompletos),
+        disponibles,
+      };
+    })
+    .sort((a, b) =>
+      b.todosCompletos - a.todosCompletos ||
+      b.disponibles - a.disponibles ||
+      a.indice - b.indice,
+    )[0].receta;
 }
 
 function materialDisponible(bot, itemName) {
@@ -873,7 +896,7 @@ function materialDisponible(bot, itemName) {
     // que realmente existe cerca evita elegir, por orden de receta, acacia
     // para luego intentar recogerla aunque el árbol visible sea de roble.
     const cerca = buscarBloquesCercanos(bot, [`${especie}_log`], 1).length > 0
-      ? 4
+      ? 16
       : 0;
     return directo + troncos + cerca;
   }

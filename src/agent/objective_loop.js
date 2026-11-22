@@ -32,6 +32,7 @@ export class ObjectiveLoop {
     this._recentObjectives = [];
     this._recentSeq = 0;
     this._lastResult = null;
+    this._lastImpossible = null;
     this._systemPrompt = buildSystemPrompt();
     // Generación del bucle. Sin esto, al reemplazar un objetivo el bucle
     // viejo seguía vivo junto al nuevo: `clearObjective` baja `_running` pero
@@ -90,6 +91,15 @@ export class ObjectiveLoop {
     if (reiniciar && this._running && mismoObjetivo(this.objective, nuevo)) {
       console.log(`[L3] reinicio forzado de "${nuevo}" (alguien dijo que no estaba pasando)`);
       await this.clearObjective({silent: true});
+    }
+
+    if (!reiniciar && this._esFalloRepetidoEnSitio(nuevo)) {
+      const prev = this._lastImpossible;
+      const msg = `Ya intenté "${nuevo}" aquí hace un momento y falló (${prev.mensaje}). Movete de zona, pedí ayuda o cambiá de objetivo.`;
+      console.log(`[L3] corto repetición inmediata en mismo sitio para "${nuevo}"`);
+      this._recordRecent(nuevo, 'objetivo_imposible', prev.mensaje);
+      this._onReport?.({tipo: 'objetivo_imposible', mensaje: msg, objetivo: nuevo});
+      return;
     }
 
     if (this._running) {
@@ -265,7 +275,7 @@ export class ObjectiveLoop {
       // explícitamente explorar/moverse de zona, nunca tras faltar algo ni
       // más de una vez por objetivo.
       if (nombreAccion === 'explore') {
-        const permiteExplorar = /\b(explor|camin|alej|recorr|otra zona|moverse lejos|ir\s+(?:al|hacia)\s+(?:norte|sur|este|oeste))/i
+        const permiteExplorar = /\b(explor|camin|alej|recorr|otra zona|moverse lejos|salir\b.*(?:cueva|superficie|afuera)|subir\b.*(?:superficie|arriba)|ir\s+(?:al|hacia)\s+(?:norte|sur|este|oeste|arriba|afuera|superficie))/i
           .test(this.objective || '');
         const faltaAlgo = /no veo a|demasiado lejos|no est[aá] cerca|no encontr[eé] ning[uú]n|no hay ning[uú]n/i
           .test(this._lastResult || '');
@@ -452,6 +462,17 @@ export class ObjectiveLoop {
     console.log(`[L3→Nila] ${tipo}: ${mensaje}`);
     if (this.objective) {
       this._recordRecent(this.objective, tipo, mensaje);
+      if (tipo === 'objetivo_imposible' || tipo === 'objetivo_trabado') {
+        this._lastImpossible = {
+          objective: this.objective,
+          mensaje: String(mensaje || ''),
+          pos: this.bot?.entity?.position?.clone?.() || null,
+          invSig: inventorySignature(this.bot),
+          at: Date.now(),
+        };
+      } else if (tipo === 'objetivo_cumplido') {
+        this._lastImpossible = null;
+      }
     }
     if (this._onReport) {
       try {
@@ -460,6 +481,19 @@ export class ObjectiveLoop {
         console.warn(`[L3] el reporte falló: ${err.message}`);
       }
     }
+  }
+
+  _esFalloRepetidoEnSitio(nuevo) {
+    const prev = this._lastImpossible;
+    if (!prev) return false;
+    if ((Date.now() - prev.at) > 30000) return false;
+    if (!mismoObjetivo(nuevo, prev.objective)) return false;
+    if (inventorySignature(this.bot) !== prev.invSig) return false;
+    const posActual = this.bot?.entity?.position;
+    if (prev.pos && posActual && typeof posActual.distanceTo === 'function') {
+      if (posActual.distanceTo(prev.pos) >= 8) return false;
+    }
+    return true;
   }
 
   _recordRecent(objetivo, estado, mensaje) {
@@ -502,4 +536,17 @@ function mismoObjetivo(a, b) {
 function unaLinea(texto, max = 120) {
   const t = String(texto).split('\n').map(l => l.trim()).filter(Boolean).join(' · ');
   return t.length > max ? t.slice(0, max) + '…' : t;
+}
+
+function inventorySignature(bot) {
+  const items = bot?.inventory?.items?.() || [];
+  if (!items.length) return '';
+  const counts = new Map();
+  for (const it of items) {
+    counts.set(it.name, (counts.get(it.name) || 0) + (it.count || 0));
+  }
+  return [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => `${k}:${v}`)
+    .join(',');
 }

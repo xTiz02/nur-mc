@@ -1,6 +1,6 @@
 import {Weapons} from 'minecrafthawkeye';
 import config from '../../../util/constants.js';
-import {NEAR, findPlayer, formatCoords, goTo, goalNear, nearestEntityNamed, requirePlayer} from './_helpers.js';
+import {NEAR, findPlayer, goTo, goalNear, nearestEntityNamed, requirePlayer} from './_helpers.js';
 import {equiparMejorArma, pelearCon} from '../../core/pelea.js';
 
 /** Objetivo que puede ser un jugador o un mob, resuelto en ese orden. */
@@ -77,7 +77,7 @@ export default [
       const entity = nearestEntityNamed(bot, mobName);
       if (!entity) throw new Error(`No veo ningún ${mobName} cerca`);
 
-      bot.narrate(`Voy por el ${mobName} en ${formatCoords(entity.position)}.`);
+      bot.narrate(`Voy por el ${mobName}.`);
       await goTo(bot, goalNear(entity.position, 2));
 
       let drop = null;
@@ -99,7 +99,7 @@ export default [
           bot.narrate(`No pude con el ${mobName}.`);
           return;
         }
-        bot.narrate(`Maté al ${mobName} cerca de ${formatCoords(bot.entity?.position)}.`);
+        bot.narrate(`Maté al ${mobName}.`);
       } finally {
         bot.removeListener('itemDrop', onDrop);
         await bot.pvp.stop();

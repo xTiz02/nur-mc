@@ -7,6 +7,9 @@ import miningActions from '../src/action/catalog/mining.js';
 import movementActions from '../src/action/catalog/movement.js';
 import socialActions from '../src/action/catalog/social.js';
 import survivalActions from '../src/action/catalog/survival.js';
+import craftingActions from '../src/action/catalog/crafting.js';
+import {picarBloques} from '../src/action/catalog/_skills.js';
+import resolvePlayerName, {toDiscordName} from '../util/player_names.js';
 import ActionExecutor from '../src/action/executor.js';
 import {ArgTypes} from '../src/action/types.js';
 import {ObjectiveLoop} from '../src/agent/objective_loop.js';
@@ -185,8 +188,8 @@ test('pickupDrop camina a UN drop <=8m, recoge pila e informa si no hay ninguno'
 
   await pickupDrop.execute(bot, {});
   const text = bot.getNarrations().join('\n');
-  assert.match(text, /Voy a recoger raw_iron tirado en \(4, 64, 0\)/);
-  assert.match(text, /Recogí del suelo en \(4, 64, 0\): 3 raw_iron, 2 coal/);
+  assert.match(text, /Voy a recoger raw_iron tirado/);
+  assert.match(text, /Recogí del suelo: 3 raw_iron, 2 coal/);
 });
 
 test('collectNearby queda acotado a <=8 bloques', async () => {
@@ -570,4 +573,118 @@ test('placeBlock coloca un barco sobre agua cercana usando activateItem', async 
   await placeBlock.execute(bot, {blockType: 'oak_boat'});
   assert.equal(placed, true);
   assert.match(bot.getNarrations().at(-1), /Puse oak_boat/);
+});
+
+test('world_state detecta jugadoresConectados sin entidad/ubicación y distingue cielo abierto vs cueva', () => {
+  const nearPlayer = {username: 'Ana', entity: {position: vec(5, 54, 0)}};
+  const farPlayer = {username: 'Renzo', entity: null};
+  const bot = makeMockBot({
+    pos: vec(0, 54, 0),
+    players: {
+      Nila: {username: 'Nila', entity: {position: vec(0, 54, 0)}},
+      Ana: nearPlayer,
+      Renzo: farPlayer,
+    },
+  });
+  bot.blockAt = (p) => {
+    if (p.y === 60) return {name: 'stone', boundingBox: 'block'};
+    return {name: 'air', biome: {name: 'plains'}, boundingBox: 'empty'};
+  };
+
+  const ws = getWorldState(bot);
+  assert.deepEqual(ws.jugadores, [{nombre: 'Ana', distancia: 5}]);
+  assert.deepEqual(ws.jugadoresConectados, ['Ana', 'Renzo']);
+  assert.equal(ws.aCieloAbierto, false);
+  assert.match(renderWorldState(bot), /bajo techo \/ posible cueva/);
+
+  // Hojas de árbol no se confunden con techo de cueva
+  bot.blockAt = (p) => {
+    if (p.y === 58) return {name: 'oak_leaves', boundingBox: 'block'};
+    return {name: 'air', biome: {name: 'forest'}, boundingBox: 'empty'};
+  };
+  assert.equal(getWorldState(bot).aCieloAbierto, true);
+});
+
+test('picarBloques aclara falta total de árboles cuando no hay troncos cerca y ObjectiveLoop frena repetición idéntica', async () => {
+  const bot = makeMockBot({
+    pos: vec(0, 54, 0),
+    inv: [{name: 'acacia_planks', type: 1, count: 1}],
+  });
+  await assert.rejects(
+    () => picarBloques(bot, ['acacia_log'], 1),
+    /ningún árbol ni tronco cerca/i,
+  );
+
+  let llmCalls = 0;
+  const reportes = [];
+  let doneFirst;
+  const firstPromise = new Promise((r) => { doneFirst = r; });
+  const loop = new ObjectiveLoop(
+    bot,
+    {
+      run: async () => ({status: 'error', error: 'No encontré ningún árbol ni tronco cerca'}),
+      stop: async () => {},
+    },
+    {
+      complete: async () => {
+        llmCalls++;
+        return JSON.stringify({
+          razonamiento: 'intento mineBlock',
+          accion: {nombre: 'mineBlock', args: {blockType: 'oak_log', count: 2}},
+          listo: false,
+          abandonar: false,
+          motivo: '',
+        });
+      },
+    },
+    {
+      onReport: (r) => {
+        reportes.push(r);
+        if (reportes.length === 1) doneFirst();
+      },
+    },
+  );
+
+  await loop.setObjective('buscar 2 oak_log cerca');
+  await firstPromise;
+  assert.equal(llmCalls, 1);
+
+  // Repetir el mismo objetivo sin moverse ni ganar ítems corta inmediato sin llamar LLM otra vez
+  await loop.setObjective('buscar 2 oak_log cerca');
+  assert.equal(llmCalls, 1);
+  assert.equal(reportes.length, 2);
+  assert.equal(reportes[1].tipo, 'objetivo_imposible');
+  assert.match(reportes[1].mensaje, /Movete de zona|pedí ayuda/i);
+});
+
+test('explore soporta salir hacia superficie cuando el objetivo lo pide expresamente', async () => {
+  const bot = makeMockBot({pos: vec(0, 54, 0)});
+  bot.blockAt = (p) => {
+    if (p.y === 65 && p.x === 8 && p.z === 0) return {name: 'grass_block', boundingBox: 'block'};
+    if (p.y > 65 && p.x === 8 && p.z === 0) return {name: 'air', boundingBox: 'empty'};
+    return {name: 'air', biome: {name: 'plains'}, boundingBox: 'empty'};
+  };
+  const explore = craftingActions.find((a) => a.name === 'explore');
+  let reached = null;
+  bot.pathfinder.goto = async (goal) => {
+    reached = goal;
+    bot.entity.position = vec(goal.x, goal.y, goal.z);
+  };
+  await explore.execute(bot, {blocks: 20, direction: 'superficie'});
+  assert.ok(reached);
+  assert.equal(reached.y, 66);
+  assert.match(bot.getNarrations().join('\n'), /Busco una salida hacia la superficie/);
+});
+
+test('player_names resuelve Renzo y Nestey Walker a RENZOZF y devuelve Renzo hacia Python', () => {
+  const bot = makeMockBot({
+    players: {
+      Nila: {username: 'Nila'},
+      RENZOZF: {username: 'RENZOZF'},
+    },
+  });
+  assert.equal(resolvePlayerName(bot, 'Renzo'), 'RENZOZF');
+  assert.equal(resolvePlayerName(bot, 'RenzoZF'), 'RENZOZF');
+  assert.equal(resolvePlayerName(bot, 'Nestey Walker'), 'RENZOZF');
+  assert.equal(toDiscordName('RENZOZF'), 'Renzo');
 });

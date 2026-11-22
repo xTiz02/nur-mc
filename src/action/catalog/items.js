@@ -4,7 +4,6 @@ import {
   NEAR,
   findNearbyDrops,
   findPlayer,
-  formatCoords,
   goTo,
   goalNear,
   requireItem,
@@ -53,7 +52,7 @@ export default [
     execute: async (bot, {itemName, quantity}) => {
       const {entregados, resolvedName} = await tossMatchingItems(bot, itemName, quantity);
       bot.checkInterrupt();
-      bot.narrate(`Tiré ${entregados} de ${resolvedName} al suelo en ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate(`Tiré ${entregados} de ${resolvedName} al suelo.`);
     },
   },
 
@@ -80,7 +79,7 @@ export default [
         throw new Error(`Sólo tengo ${totalDisponible} ${ref.name}, no ${cuantos}`);
       }
 
-      bot.narrate(`Voy hacia ${destName} ${formatCoords(entity.position)} para darle ${cuantos} de ${ref.name}.`);
+      bot.narrate(`Voy hacia ${destName} para darle ${cuantos} de ${ref.name}.`);
       await goTo(bot, goalNear(entity.position, 2));
 
       const actual = findPlayer(bot, playerName).entity || entity;
@@ -89,7 +88,7 @@ export default [
       bot.checkInterrupt();
 
       // Una vez tirados frente al jugador, se asume entrega completa salvo que diga lo contrario.
-      bot.narrate(`Le entregué ${entregados} de ${resolvedName} a ${destName} cerca de ${formatCoords(actual.position)}.`);
+      bot.narrate(`Le entregué ${entregados} de ${resolvedName} a ${destName}.`);
     },
   },
 
@@ -113,15 +112,15 @@ export default [
       const destino = target.position.clone();
       const antes = inventorySnapshot(bot);
 
-      bot.narrate(`Voy a recoger ${targetName} tirado en ${formatCoords(destino)}.`);
+      bot.narrate(`Voy a recoger ${targetName} tirado.`);
       await goTo(bot, goalNear(destino, 1));
       await new Promise(resolve => setTimeout(resolve, 350));
       bot.checkInterrupt();
 
       const ganado = inventoryDiff(antes, inventorySnapshot(bot));
       bot.narrate(ganado.length
-        ? `Recogí del suelo en ${formatCoords(destino)}: ${ganado.join(', ')}.`
-        : `Me acerqué a ${targetName} en ${formatCoords(destino)}, pero ya no quedaba nada por recoger.`);
+        ? `Recogí del suelo: ${ganado.join(', ')}.`
+        : `Me acerqué a ${targetName} tirado, pero ya no quedaba nada por recoger.`);
     },
   },
 

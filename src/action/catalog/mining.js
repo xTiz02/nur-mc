@@ -1,4 +1,4 @@
-import {DROPS_RADIO, findNearbyDrops, formatCoords, goTo, goalNear} from './_helpers.js';
+import {DROPS_RADIO, findNearbyDrops, goTo, goalNear} from './_helpers.js';
 import {barrerDrops, fuentesDe, inventoryDiff, inventorySnapshot, picarBloques} from './_skills.js';
 
 /**
@@ -38,7 +38,7 @@ export default [
     },
     timeoutMs: 120000,
     execute: async (bot, {blockType, count}) => {
-      bot.narrate(`Busco hasta ${count} ${blockType} cerca de ${formatCoords(bot.entity?.position)} para picar.`);
+      bot.narrate(`Busco hasta ${count} ${blockType} cerca para picar.`);
 
       // Picar y recoger van juntos SIEMPRE: antes esto dejaba los drops en el
       // piso y el agente gastaba otro prompt en levantarlos, muchas veces con
@@ -66,7 +66,7 @@ export default [
         const juntados = await barrerDrops(bot, {radio: DROPS_RADIO});
         const ganado = inventoryDiff(antes, inventorySnapshot(bot));
         bot.narrate(ganado.length
-          ? `Recogí del suelo cerca de ${formatCoords(bot.entity?.position)}: ${ganado.join(', ')}.`
+          ? `Recogí del suelo: ${ganado.join(', ')}.`
           : (juntados > 0
             ? `Revisé ${juntados} drop(s) cercanos pero ya no quedaban ítems.`
             : `No hay nada tirado a menos de ${DROPS_RADIO} bloques.`));
@@ -95,7 +95,7 @@ export default [
 
       const ganado = inventoryDiff(antes, inventorySnapshot(bot));
       bot.narrate(ganado.length
-        ? `Recogí cerca de ${formatCoords(bot.entity?.position)}: ${ganado.join(', ')}.`
+        ? `Recogí cerca: ${ganado.join(', ')}.`
         : `Me acerqué a ${recogidos} drop(s) de ${itemType}, sin sumar ítems nuevos.`);
     },
   },

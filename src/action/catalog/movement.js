@@ -1,5 +1,5 @@
 import {buscarBloquesCercanos} from './_skills.js';
-import {FAR, NEAR, findPlayer, formatCoords, goTo, goalNear, goals, nearbyPlayers, requirePlayer} from './_helpers.js';
+import {FAR, NEAR, findPlayer, goTo, goalNear, goals, nearbyPlayers, requirePlayer} from './_helpers.js';
 import {
   dismountVehicle,
   getVehicleCompanions,
@@ -33,10 +33,10 @@ export default [
       // El nombre que resolvió puede no ser el que pidieron: Nila dice
       // "Piero02" y en el servidor es "Piero". Se narra el del juego.
       const quien = findPlayer(bot, playerName).name;
-      bot.narrate(`Voy hacia ${quien} ${formatCoords(entity.position)}.`);
+      bot.narrate(`Voy hacia ${quien}.`);
       // GoalFollow y no GoalNear: el jugador se mueve mientras camino.
       await goTo(bot, new goals.GoalFollow(entity, Math.max(distance, 1)));
-      bot.narrate(`Llegué hasta ${quien} en ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate(`Llegué hasta ${quien}.`);
     },
   },
 
@@ -52,9 +52,9 @@ export default [
       if (!position) {
         throw new Error(`No hay ningún ${blockType} en ${NEAR} bloques a la redonda`);
       }
-      bot.narrate(`Voy hacia ${blockType} en ${formatCoords(position)}.`);
+      bot.narrate(`Voy hacia ${blockType}.`);
       await goTo(bot, goalNear(position));
-      bot.narrate(`Llegué a ${blockType} cerca de ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate(`Llegué a ${blockType}.`);
     },
   },
 
@@ -71,7 +71,7 @@ export default [
       let currentEntity = requirePlayer(bot, playerName, NEAR);
       const quien = findPlayer(bot, playerName).name;
       const range = Math.max(distance, 1);
-      bot.narrate(`Empiezo a seguir a ${quien} desde ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate(`Empiezo a seguir a ${quien}.`);
 
       const armGoal = (ent) => {
         // `dynamic = true`: el pathfinder recalcula solo mientras el jugador se
@@ -140,7 +140,7 @@ export default [
     params: {},
     execute: async (bot) => {
       bot.pathfinder.setGoal(null);
-      bot.narrate(`Me detuve en ${formatCoords(bot.entity?.position)}.`);
+      bot.narrate('Me detuve.');
     },
   },
 

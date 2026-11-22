@@ -59,7 +59,7 @@ REGLAS:
    - Una vez que \`giveToPlayer\` devuelve éxito, la entrega ya está HECHA: respondé \`"listo": true\` de inmediato. Prohibido dudar o volver a craftear para reintentar.
    - Si el objetivo pide fabricar o llevar objetos que también existen como bloques puestos en el mundo (por ejemplo carteles \`acacia_sign\`, camas, mesas), NO piques carteles ni cosas decorativas puestas salvo que te pidan expresamente romperlas: usá \`craftItem\` con la variante exacta de madera (\`acacia_sign\`, \`oak_planks\`, nunca nombres genéricos sin prefijo).
 9. CERO AUTONOMÍA PROPIA:
-   - \`explore\` está PROHIBIDO salvo que Nila haya pedido explícitamente explorar/caminar a otra zona, y aún ahí se ejecuta UNA sola vez y se termina.
+   - \`explore\` está PROHIBIDO salvo que Nila haya pedido explícitamente explorar/caminar a otra zona o salir de una cueva hacia la superficie (en cuyo caso podés usar \`direction: "superficie"\`), y aún ahí se ejecuta UNA sola vez y se termina.
    - Si te piden picar o recoger algo, ejecutá la acción UNA sola vez (no piques ni recolectes en bucle infinito) y luego completá con \`"listo": true\`.
 10. BARCO:
    - Si ESTADO DEL MUNDO dice "SENTADA EN UN BARCO", estás inerte como pasajera: no podés caminar, saltar, agacharte, picar, colocar bloques, craftear, dar ítems ni pelear (tampoco manejás barcos). Sólo usá \`dismountBoat\` si el objetivo pide bajarte, \`boardBoat\` si pide subir, o \`"abandonar": true\` explicando que estás sentada en un barco y no podés hacer acciones físicas hasta bajarte.

@@ -102,7 +102,7 @@ export default [
         await goTo(bot, goalNear(tierra.position, 2));
         await bot.equip(hoe, 'hand');
         await bot.activateBlock(tierra);
-        bot.narrate(`Aré tierra en ${formatCoords(tierra.position)}.`);
+        bot.narrate('Aré tierra.');
 
         farmland = bot.blockAt(tierra.position);
       } else {
@@ -112,7 +112,7 @@ export default [
       bot.checkInterrupt();
       await bot.equip(seed, 'hand');
       await bot.placeBlock(farmland, new Vec3(0, 1, 0));
-      bot.narrate(`Planté ${seedName} en ${formatCoords(farmland.position)}.`);
+      bot.narrate(`Planté ${seedName}.`);
     },
   },
 
@@ -156,8 +156,8 @@ export default [
 
       bot.checkInterrupt();
       bot.narrate(pescados > 0
-        ? `Pesqué ${pescados} vez(ces) en ${formatCoords(agua.position)}.`
-        : `Estuve pescando en ${formatCoords(agua.position)} pero no saqué nada.`);
+        ? `Pesqué ${pescados} vez(ces).`
+        : 'Estuve pescando pero no saqué nada.');
     },
   },
 ];
