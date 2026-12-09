@@ -8,6 +8,7 @@ import {loader as autoEat} from "mineflayer-auto-eat";
 import {plugin as collectBlock} from "mineflayer-collectblock";
 import {plugin as pvp} from 'mineflayer-pvp';
 import bloodhound from "../src/mc/plugin/bloodhound.js";
+import {installPovProxy} from "../src/dev/pov_proxy.js";
 
 export const WOOD_TYPES = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry'];
 export const MATCHING_WOOD_BLOCKS = [
@@ -59,6 +60,7 @@ function data() {
 }
 
 export function initBot() {
+  const botVersion = '1.20.4';
 
   // const bot = mineflayer.createBot({
   //   host: config.MINECRAFT_HOST,
@@ -72,8 +74,15 @@ export function initBot() {
     port: 35102,
     username: config.BOT_USERNAME,
     auth: 'offline',
-    version: "1.20.4"
+    version: botVersion
   });
+
+  if (config.POV_PROXY?.ENABLED) {
+    bot.povProxy = installPovProxy(bot, {
+      ...config.POV_PROXY,
+      version: botVersion,
+    });
+  }
 
   bot.loadPlugin(pvp);
   bot.loadPlugin(pathfinder);

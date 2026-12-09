@@ -18,6 +18,22 @@ export default {
   BOT_USERNAME: 'Nila',
   OBSERVATION_DISTANCE: 32, // Debe ser múltiplo de 16
 
+  // ── Visor POV nativo (Proxy Mirror Survival) ───────────────────────────
+  // Expone un servidor Minecraft local al que conectás tu cliente 1.20.4
+  // (localhost:25566) para ver el POV completo de Nila (vida, hambre,
+  // armadura, hotbar, mano, mesas/cofres) mientras ella juega sola.
+  // Poner ENABLED en false para desactivar con overhead cero.
+  POV_PROXY: {
+    ENABLED: true,
+    HOST: '127.0.0.1',
+    PORT: 25566,
+    MAX_VIEWERS: 2,
+    ALLOW_TAKEOVER: true,          // habilita $link / $unlink desde el chat local
+    FLYING_STABILIZATION: true,    // desactiva gravedad local en Survival manteniendo el HUD
+    MIRROR_LOOK_IN_VEHICLE: true,  // refleja giros de cabeza mientras Nila va en barco
+    LOG_PACKETS: false,
+  },
+
   // ── Quién es quién ─────────────────────────────────────────────────────
   // La misma persona tiene un nombre en Discord y otro en Minecraft. Nila
   // conoce a la gente por el de Discord (es el que escucha y el que está en

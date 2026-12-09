@@ -290,6 +290,7 @@ class MinecraftBot {
   }
 
   disconnect() {
+    this.bot?.povProxy?.close?.();
     if (this.bot) {
       this.bot.quit();
     }

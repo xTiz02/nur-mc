@@ -82,6 +82,7 @@ async function main() {
       bot.layers?.stop();
       await slot.shutdown().catch(() => {});
       bridge.disconnect();
+      bot.povProxy?.close?.();
       minecraftBot.disconnect();
       process.exit(0);
     });
